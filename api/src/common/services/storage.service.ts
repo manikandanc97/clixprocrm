@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as path from 'path';
 
@@ -10,7 +15,15 @@ export interface UploadAttachmentResult {
   fileType: string;
 }
 
+export interface UploadPrivateDocumentResult {
+  storagePath: string;
+  fileName: string;
+  fileSize: number;
+  fileType: string;
+}
+
 const ATTACHMENTS_BUCKET = 'crm-attachments';
+const PRIVATE_DOCUMENTS_BUCKET = 'crm-private-documents';
 const MAX_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024; // 25MB
 
 @Injectable()
@@ -18,6 +31,7 @@ export class StorageService {
   private readonly logger = new Logger(StorageService.name);
   private supabaseClient: SupabaseClient | null = null;
   private bucketChecked = false;
+  private privateBucketChecked = false;
 
   private getSupabase(): SupabaseClient {
     if (this.supabaseClient) return this.supabaseClient;
@@ -146,5 +160,209 @@ export class StorageService {
         `Failed to delete storage file ${storagePath}: ${err?.message || err}`,
       );
     }
+  }
+
+  private async ensurePrivateDocumentsBucketExists(): Promise<void> {
+    if (this.privateBucketChecked) return;
+
+    try {
+      const supabase = this.getSupabase();
+      const { data: buckets, error } = await supabase.storage.listBuckets();
+      if (!error && buckets) {
+        const exists = buckets.some((b) => b.name === PRIVATE_DOCUMENTS_BUCKET);
+        if (!exists) {
+          await supabase.storage.createBucket(PRIVATE_DOCUMENTS_BUCKET, {
+            public: false,
+            fileSizeLimit: '25MB',
+          });
+          this.logger.log(
+            `Created private Supabase storage bucket: ${PRIVATE_DOCUMENTS_BUCKET}`,
+          );
+        }
+      }
+      this.privateBucketChecked = true;
+    } catch (err: any) {
+      this.logger.warn(
+        `Private documents bucket initialization notice: ${err?.message || err}`,
+      );
+      this.privateBucketChecked = true;
+    }
+  }
+
+  /**
+   * Validates that a private document key strictly belongs to the given tenant
+   * (and optional entity subfolder) with no path traversal.
+   */
+  validatePrivateDocumentPath(
+    tenantId: string,
+    storagePath: string,
+    expectedSubfolder?: string,
+  ): string {
+    if (!tenantId || !storagePath || typeof storagePath !== 'string') {
+      throw new ForbiddenException(
+        'Access denied: invalid or cross-tenant document path',
+      );
+    }
+
+    const normalized = storagePath.replace(/^\/+/, '');
+    if (
+      normalized.includes('..') ||
+      normalized.includes('\\') ||
+      normalized.includes('\0')
+    ) {
+      throw new ForbiddenException(
+        'Access denied: invalid or cross-tenant document path',
+      );
+    }
+
+    const expectedPrefix = expectedSubfolder
+      ? `tenants/${tenantId}/${expectedSubfolder.replace(/^\/+|\/+$/g, '')}/`
+      : `tenants/${tenantId}/`;
+
+    if (!normalized.startsWith(expectedPrefix)) {
+      throw new ForbiddenException(
+        'Access denied: invalid or cross-tenant document path',
+      );
+    }
+
+    return normalized;
+  }
+
+  /**
+   * Uploads a sensitive document (e.g. quotation PDF) into the private bucket.
+   * Never exposes or generates a public URL.
+   */
+  async uploadPrivateDocument(
+    tenantId: string,
+    entityFolder: string,
+    fileBuffer: Buffer,
+    originalFilename: string,
+    mimeType = 'application/pdf',
+  ): Promise<UploadPrivateDocumentResult> {
+    if (!tenantId) {
+      throw new BadRequestException('Tenant ID is required for storage upload');
+    }
+
+    if (!fileBuffer || fileBuffer.length === 0) {
+      throw new BadRequestException('Document file buffer is empty');
+    }
+
+    if (fileBuffer.length > MAX_ATTACHMENT_SIZE_BYTES) {
+      throw new BadRequestException('File size exceeds the 25MB maximum limit');
+    }
+
+    const cleanFolder = (entityFolder || 'documents')
+      .replace(/^\/+|\/+$/g, '')
+      .replace(/\.\./g, '');
+    const sanitizedBaseName = path
+      .basename(originalFilename || 'document.pdf')
+      .replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storagePath = `tenants/${tenantId}/${cleanFolder}/${Date.now()}_${sanitizedBaseName}`;
+    this.validatePrivateDocumentPath(tenantId, storagePath);
+
+    await this.ensurePrivateDocumentsBucketExists();
+
+    const supabase = this.getSupabase();
+    const { error: uploadError } = await supabase.storage
+      .from(PRIVATE_DOCUMENTS_BUCKET)
+      .upload(storagePath, fileBuffer, {
+        contentType: mimeType,
+        upsert: false,
+      });
+
+    if (uploadError) {
+      this.logger.error(
+        `Private document upload error: ${uploadError.message}`,
+      );
+      throw new BadRequestException(
+        `Failed to store private document: ${uploadError.message}`,
+      );
+    }
+
+    return {
+      storagePath,
+      fileName: sanitizedBaseName,
+      fileSize: fileBuffer.length,
+      fileType: mimeType,
+    };
+  }
+
+  /**
+   * Generates a short-lived signed URL for an authorized private document.
+   */
+  async createPrivateDocumentSignedUrl(
+    tenantId: string,
+    storagePath: string,
+    expiresInSeconds = 300,
+    expectedSubfolder?: string,
+  ): Promise<string> {
+    const cleanPath = this.validatePrivateDocumentPath(
+      tenantId,
+      storagePath,
+      expectedSubfolder,
+    );
+
+    const supabase = this.getSupabase();
+    const { data, error } = await supabase.storage
+      .from(PRIVATE_DOCUMENTS_BUCKET)
+      .createSignedUrl(cleanPath, expiresInSeconds);
+
+    if (error || !data?.signedUrl) {
+      throw new BadRequestException(
+        `Failed to generate signed document URL: ${error?.message || 'Unknown error'}`,
+      );
+    }
+
+    return data.signedUrl;
+  }
+
+  /**
+   * Downloads a private document buffer for authorized API streaming.
+   */
+  async downloadPrivateDocument(
+    tenantId: string,
+    storagePath: string,
+    expectedSubfolder?: string,
+  ): Promise<{ buffer: Buffer; fileName: string }> {
+    const cleanPath = this.validatePrivateDocumentPath(
+      tenantId,
+      storagePath,
+      expectedSubfolder,
+    );
+
+    const supabase = this.getSupabase();
+    const { data, error } = await supabase.storage
+      .from(PRIVATE_DOCUMENTS_BUCKET)
+      .download(cleanPath);
+
+    if (error || !data) {
+      throw new BadRequestException(
+        `Failed to download private document: ${error?.message || 'Not found'}`,
+      );
+    }
+
+    const arrayBuffer = await data.arrayBuffer();
+    return {
+      buffer: Buffer.from(arrayBuffer),
+      fileName: path.basename(cleanPath),
+    };
+  }
+
+  /**
+   * Deletes a private document after verifying tenant-scoped ownership path.
+   */
+  async deletePrivateDocument(
+    tenantId: string,
+    storagePath: string,
+    expectedSubfolder?: string,
+  ): Promise<void> {
+    const cleanPath = this.validatePrivateDocumentPath(
+      tenantId,
+      storagePath,
+      expectedSubfolder,
+    );
+
+    const supabase = this.getSupabase();
+    await supabase.storage.from(PRIVATE_DOCUMENTS_BUCKET).remove([cleanPath]);
   }
 }

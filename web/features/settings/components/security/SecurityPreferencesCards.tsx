@@ -2,7 +2,7 @@
 
 import React from "react";
 import { BellRing, FileDown, Loader2, Download } from "lucide-react";
-import { CRMCard } from "@/shared/components/crm";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
 import { Switch } from "@/shared/ui/switch";
 import { Button } from "@/shared/ui/button";
 

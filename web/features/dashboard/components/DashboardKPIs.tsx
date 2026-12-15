@@ -8,7 +8,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/features/auth/components/auth-provider";
 import { CRM_ROLES } from "@/shared/lib/auth/rbac/roles";
-import { CRMMetricCard, CRMMetricsGrid } from "@/shared/components/crm";
+import { CRMMetricCard } from "@/shared/components/crm/CRMMetricCard";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
 import { useDashboardData, useLeads, usePipeline } from "@/shared/hooks/use-dashboard";
 import { useCurrency } from "@/shared/hooks/use-currency";
 import Link from "next/link";

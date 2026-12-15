@@ -66,6 +66,7 @@ export interface CRMDataTableProps<T = unknown> {
   isError?: boolean;
   error?: Error | string | null;
   onRetry?: () => void;
+  getRowId?: (item: T, index: number) => string | number;
 }
 
 export const crmTableStyles = {
@@ -100,6 +101,7 @@ export function CRMDataTable<T = unknown>({
   isError = false,
   error,
   onRetry,
+  getRowId,
 }: CRMDataTableProps<T>) {
   // If declarative columns and data are provided, render declarative table
   if (columns && Array.isArray(data)) {
@@ -220,9 +222,13 @@ export function CRMDataTable<T = unknown>({
                   ? "h-16 sm:h-18"
                   : "h-14 sm:h-16";
 
+              const rowKey = getRowId
+                ? getRowId(item, rowIndex)
+                : (item as { id?: string | number } | null | undefined)?.id ?? rowIndex;
+
               return (
                 <TableRow
-                  key={rowIndex}
+                  key={rowKey}
                   onClick={() => onRowClick?.(item)}
                   className={cn(
                     densityClass,

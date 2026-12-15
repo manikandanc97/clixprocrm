@@ -1,30 +1,54 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Google OAuth Popup Flow', () => {
+test.describe('Google OAuth Same-Tab Redirect Flow', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
-  test.beforeEach(async ({ page }) => {
+  test('Clicking Continue with Google initiates same-tab OAuth redirect without opening a popup (desktop)', async ({ page }) => {
     await page.goto('/login');
-  });
 
-  test('Clicking Continue with Google opens OAuth popup window and keeps login page open', async ({ page }) => {
-    // Intercept Google OAuth initialization or capture popup
-    const popupPromise = page.waitForEvent('popup');
-    
-    const googleButton = page.getByRole('button', { name: /continue with google|connecting to google\.\.\./i });
+    let popupOpened = false;
+    page.on('popup', () => {
+      popupOpened = true;
+    });
+
+    // Intercept the external Supabase authorize navigation so we don't depend on external Google UI
+    let capturedAuthorizeUrl = '';
+    await page.route('**/auth/v1/authorize**', async (route) => {
+      capturedAuthorizeUrl = route.request().url();
+      await route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' });
+    });
+
+    const googleButton = page.getByRole('button', { name: /continue with google/i });
     await expect(googleButton).toBeVisible();
     await googleButton.click();
 
-    const popup = await popupPromise;
-    expect(popup).toBeTruthy();
+    await expect.poll(() => capturedAuthorizeUrl, { timeout: 10000 }).toContain('/auth/v1/authorize');
+    expect(popupOpened).toBe(false);
 
-    // Verify the main page did NOT redirect to Google and remains on /login
-    expect(page.url()).toContain('/login');
+    const parsed = new URL(capturedAuthorizeUrl);
+    expect(parsed.searchParams.get('provider')).toBe('google');
+    expect(parsed.searchParams.get('redirect_to')).toContain('/api/auth/callback');
+    expect(parsed.searchParams.get('code_challenge')).toBeTruthy();
+    expect(parsed.searchParams.get('code_challenge_method')).toBe('s256');
+  });
 
-    // Close the popup to simulate user cancellation
-    await popup.close();
+  test('Clicking Continue with Google initiates same-tab OAuth redirect on mobile viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/login');
 
-    // Verify main page still remains active and button resets from loading state
-    await expect(googleButton).toBeEnabled({ timeout: 10000 });
+    let capturedAuthorizeUrl = '';
+    await page.route('**/auth/v1/authorize**', async (route) => {
+      capturedAuthorizeUrl = route.request().url();
+      await route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' });
+    });
+
+    const googleButton = page.getByRole('button', { name: /continue with google/i });
+    await expect(googleButton).toBeVisible();
+    await googleButton.click();
+
+    await expect.poll(() => capturedAuthorizeUrl, { timeout: 10000 }).toContain('/auth/v1/authorize');
+    const parsed = new URL(capturedAuthorizeUrl);
+    expect(parsed.searchParams.get('provider')).toBe('google');
+    expect(parsed.searchParams.get('redirect_to')).toContain('/api/auth/callback');
   });
 });

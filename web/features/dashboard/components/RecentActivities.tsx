@@ -4,7 +4,8 @@ import React, { useState, useMemo } from "react";
 import { Filter, Activity } from "lucide-react";
 // import { } from "@/shared/types/dashboard";
 
-import { CRMCard, EmptyState } from "@/shared/components/crm";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
+import { EmptyState } from "@/shared/components/EmptyState";
 import { CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";

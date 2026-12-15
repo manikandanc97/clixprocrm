@@ -1,4 +1,4 @@
-import { CRMPageContainer } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
 import { PageHeaderSkeleton, CardSkeleton } from "@/shared/components/skeletons";
 import { Skeleton } from "@/shared/ui/skeleton";
 

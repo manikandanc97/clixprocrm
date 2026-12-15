@@ -9,8 +9,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Badge } from "@/shared/ui/badge";
-import { CRMCard } from "@/shared/components/crm";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 
 interface WorkspaceIdentityCardProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -26,11 +26,13 @@ type ProtectedRouteProps = {
 export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const { isAuthenticated, isInitializing, access, user } = useAuth();
+  const { isAuthenticated, isInitializing, initError, access, user } = useAuth();
   
   useEffect(() => {
-    // Do NOT redirect during initialization — auth state not resolved yet.
-    if (isInitializing) return;
+    // Do NOT redirect during initialization or when an initError recovery screen is active.
+    // Redirecting to /login while Supabase cookies are still valid would cause proxy.ts to
+    // bounce back to /dashboard in an infinite loop.
+    if (isInitializing || initError) return;
 
     if (!isAuthenticated) {
       if (typeof window !== "undefined") {
@@ -41,14 +43,31 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
       return;
     }
 
+    if (
+      user?.isSuperAdmin === true ||
+      user?.role?.toUpperCase() === "SUPER_ADMIN" ||
+      user?.role?.toUpperCase() === "SUPER ADMIN"
+    ) {
+      router.replace("/super-admin");
+      return;
+    }
+
     if (!isRouteAllowed(pathname, access.routes)) {
       router.replace("/unauthorized");
     }
-  }, [access.routes, isAuthenticated, isInitializing, pathname, router]);
+  }, [access.routes, initError, isAuthenticated, isInitializing, pathname, router, user]);
 
-  // Show branded loading screen while auth is being hydrated, transitioning, or unauthenticated redirecting.
-  // This prevents blank states and premature rendering of protected content.
-  if (isInitializing || (isAuthenticated && !user) || !isAuthenticated) {
+  // Show branded loading/recovery screen while auth is being hydrated, errored, transitioning, or unauthenticated redirecting.
+  // This prevents blank states, redirect loops, and premature rendering of protected content.
+  if (
+    isInitializing ||
+    initError ||
+    (isAuthenticated && !user) ||
+    !isAuthenticated ||
+    user?.isSuperAdmin === true ||
+    user?.role?.toUpperCase() === "SUPER_ADMIN" ||
+    user?.role?.toUpperCase() === "SUPER ADMIN"
+  ) {
     return <AuthLoadingScreen />;
   }
 

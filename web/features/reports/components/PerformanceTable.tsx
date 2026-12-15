@@ -14,7 +14,7 @@ import {
 } from "@/shared/components/crm";
 import { useCurrency } from "@/shared/hooks/use-currency";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/shared/ui/card";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { getInitials } from "@/shared/utils/formatters";
 
 interface PerformanceTableProps {

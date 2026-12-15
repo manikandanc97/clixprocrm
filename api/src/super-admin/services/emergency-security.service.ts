@@ -82,7 +82,6 @@ export class EmergencySecurityService {
       },
     });
 
-    // Write sealed audit event
     await this.auditLogger.log({
       userId: actorId,
       targetUserId: userId,
@@ -96,6 +95,13 @@ export class EmergencySecurityService {
         revokedAt: now.toISOString(),
       },
     });
+
+    try {
+      const {
+        invalidateTokenUserCacheAsync,
+      } = require('../../auth/supabase.guard');
+      await invalidateTokenUserCacheAsync(userId);
+    } catch (_) {}
 
     return {
       success: true,
@@ -170,6 +176,19 @@ export class EmergencySecurityService {
       );
     });
 
+    try {
+      const {
+        invalidateTokenUserCacheAsync,
+      } = require('../../auth/supabase.guard');
+      const {
+        invalidateUserTenantCacheAsync,
+      } = require('../../auth/tenant.guard');
+      await Promise.all([
+        invalidateTokenUserCacheAsync(userId),
+        invalidateUserTenantCacheAsync(userId),
+      ]);
+    } catch (_) {}
+
     this.logger.warn(
       `User ${user.email} (${userId}) LOCKED by Super Admin ${actorId}: ${reason}`,
     );
@@ -220,6 +239,19 @@ export class EmergencySecurityService {
         tx,
       );
     });
+
+    try {
+      const {
+        invalidateTokenUserCacheAsync,
+      } = require('../../auth/supabase.guard');
+      const {
+        invalidateUserTenantCacheAsync,
+      } = require('../../auth/tenant.guard');
+      await Promise.all([
+        invalidateTokenUserCacheAsync(userId),
+        invalidateUserTenantCacheAsync(userId),
+      ]);
+    } catch (_) {}
 
     this.logger.log(
       `User ${user.email} (${userId}) UNLOCKED by Super Admin ${actorId}: ${reason}`,
@@ -272,8 +304,10 @@ export class EmergencySecurityService {
     });
 
     try {
-      const { invalidateSessionCache } = require('../../auth/supabase.guard');
-      invalidateSessionCache(undefined, userId);
+      const {
+        invalidateSessionCacheAsync,
+      } = require('../../auth/supabase.guard');
+      await invalidateSessionCacheAsync(undefined, userId);
     } catch (_) {}
 
     this.logger.warn(
@@ -358,6 +392,13 @@ export class EmergencySecurityService {
       );
     });
 
+    try {
+      const {
+        invalidateTenantAuthCacheAsync,
+      } = require('../../auth/tenant.guard');
+      await invalidateTenantAuthCacheAsync(tenantId);
+    } catch (_) {}
+
     this.logger.warn(
       `Tenant ${tenant.name} (${tenantId}) LOCKED by Super Admin ${actorId}: ${reason}`,
     );
@@ -413,6 +454,13 @@ export class EmergencySecurityService {
         tx,
       );
     });
+
+    try {
+      const {
+        invalidateTenantAuthCacheAsync,
+      } = require('../../auth/tenant.guard');
+      await invalidateTenantAuthCacheAsync(tenantId);
+    } catch (_) {}
 
     this.logger.log(
       `Tenant ${tenant.name} (${tenantId}) UNLOCKED by Super Admin ${actorId}: ${reason}`,
@@ -488,6 +536,13 @@ export class EmergencySecurityService {
       );
     });
 
+    try {
+      const {
+        invalidatePlatformConfigCacheAsync,
+      } = require('../../auth/supabase.guard');
+      await invalidatePlatformConfigCacheAsync();
+    } catch (_) {}
+
     this.logger.error(
       `[CRITICAL] PLATFORM EMERGENCY MODE ENABLED by Super Admin ${actorId}: ${reason}`,
     );
@@ -537,6 +592,13 @@ export class EmergencySecurityService {
         tx,
       );
     });
+
+    try {
+      const {
+        invalidatePlatformConfigCacheAsync,
+      } = require('../../auth/supabase.guard');
+      await invalidatePlatformConfigCacheAsync();
+    } catch (_) {}
 
     this.logger.log(
       `Platform emergency mode DISABLED by Super Admin ${actorId}: ${reason}`,

@@ -1,6 +1,5 @@
-"use client";
-
-import { CRMPageContainer, CRMMetricsGrid } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
 import { MetricCardSkeleton } from "@/shared/components/skeletons";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { Card } from "@/shared/ui/card";

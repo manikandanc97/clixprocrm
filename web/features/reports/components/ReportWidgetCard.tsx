@@ -1,6 +1,6 @@
 import React from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/shared/ui/card";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { LucideIcon } from "lucide-react";
 
 export interface ReportWidgetCardProps {

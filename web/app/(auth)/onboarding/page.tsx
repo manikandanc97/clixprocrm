@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, ArrowRight, UploadCloud, ImagePlus, X, Sparkles, Crop } from "lucide-react";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 

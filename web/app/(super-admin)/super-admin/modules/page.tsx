@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useQueryClient } from "@tanstack/react-query";
 import { SUPER_ADMIN_NAV_QUERY_KEY } from "@/shared/hooks/use-super-admin-navigation";
 import {
@@ -24,7 +25,7 @@ import {
 } from "@/shared/ui/select";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import {
   fetchPlatformModules,
   createPlatformModule,
@@ -36,20 +37,23 @@ import {
   CreatePlatformModuleDto,
   UpdatePlatformModuleDto,
 } from "@/shared/lib/api/super-admin.api";
-import {
-  CRMPageContainer,
-  CRMPageHeader,
-  CRMTableCard,
-  CRMPagination,
-} from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
+import { CRMTableCard } from "@/shared/components/crm/CRMTableCard";
+import { CRMPagination } from "@/shared/components/crm/CRMPagination";
 import { SortDirection } from "@/shared/components/DataTableColumnHeader";
 import { Button } from "@/shared/ui/button";
 import { cn } from "@/shared/lib/utils";
 import { AVAILABLE_ICON_NAMES } from "@/shared/lib/icons/dynamic-icon";
 
 import { ModulesDataTable } from "./components/ModulesDataTable";
-import { ModuleEditorModal } from "./components/ModuleEditorModal";
-import { ModuleDeleteDialog } from "./components/ModuleDeleteDialog";
+
+const ModuleEditorModal = dynamic(
+  () => import("./components/ModuleEditorModal").then((m) => m.ModuleEditorModal)
+);
+const ModuleDeleteDialog = dynamic(
+  () => import("./components/ModuleDeleteDialog").then((m) => m.ModuleDeleteDialog)
+);
 
 export default function SuperAdminModulesPage() {
   const searchParams = useSearchParams();
@@ -793,48 +797,52 @@ export default function SuperAdminModulesPage() {
       </CRMTableCard>
 
       {/* 7. Add / Edit Modal */}
-      <ModuleEditorModal
-        isModalOpen={isModalOpen}
-        setIsModalOpen={setIsModalOpen}
-        editingModule={editingModule}
-        activeScope={activeScope}
-        formLabel={formLabel}
-        handleLabelChange={handleLabelChange}
-        formRoute={formRoute}
-        setFormRoute={setFormRoute}
-        formGroup={formGroup}
-        setFormGroup={setFormGroup}
-        customGroup={customGroup}
-        setCustomGroup={setCustomGroup}
-        availableGroups={availableGroups}
-        formOrder={formOrder}
-        setFormOrder={setFormOrder}
-        formAccessPreset={formAccessPreset}
-        setFormAccessPreset={setFormAccessPreset}
-        formPermission={formPermission}
-        setFormPermission={setFormPermission}
-        formIcon={formIcon}
-        setFormIcon={setFormIcon}
-        iconSearchQuery={iconSearchQuery}
-        setIconSearchQuery={setIconSearchQuery}
-        filteredIcons={filteredIcons}
-        formIsEnabled={formIsEnabled}
-        setFormIsEnabled={setFormIsEnabled}
-        formBadge={formBadge}
-        setFormBadge={setFormBadge}
-        formDescription={formDescription}
-        setFormDescription={setFormDescription}
-        saving={saving}
-        handleSaveModule={handleSaveModule}
-      />
+      {isModalOpen && (
+        <ModuleEditorModal
+          isModalOpen={isModalOpen}
+          setIsModalOpen={setIsModalOpen}
+          editingModule={editingModule}
+          activeScope={activeScope}
+          formLabel={formLabel}
+          handleLabelChange={handleLabelChange}
+          formRoute={formRoute}
+          setFormRoute={setFormRoute}
+          formGroup={formGroup}
+          setFormGroup={setFormGroup}
+          customGroup={customGroup}
+          setCustomGroup={setCustomGroup}
+          availableGroups={availableGroups}
+          formOrder={formOrder}
+          setFormOrder={setFormOrder}
+          formAccessPreset={formAccessPreset}
+          setFormAccessPreset={setFormAccessPreset}
+          formPermission={formPermission}
+          setFormPermission={setFormPermission}
+          formIcon={formIcon}
+          setFormIcon={setFormIcon}
+          iconSearchQuery={iconSearchQuery}
+          setIconSearchQuery={setIconSearchQuery}
+          filteredIcons={filteredIcons}
+          formIsEnabled={formIsEnabled}
+          setFormIsEnabled={setFormIsEnabled}
+          formBadge={formBadge}
+          setFormBadge={setFormBadge}
+          formDescription={formDescription}
+          setFormDescription={setFormDescription}
+          saving={saving}
+          handleSaveModule={handleSaveModule}
+        />
+      )}
 
       {/* 8. Delete Confirmation Modal */}
-      <ModuleDeleteDialog
-        moduleToDelete={moduleToDelete}
-        onClose={() => setModuleToDelete(null)}
-        onConfirm={handleDeleteConfirm}
-        deleting={deleting}
-      />
+      {moduleToDelete && (
+        <ModuleDeleteDialog
+          moduleToDelete={moduleToDelete}
+          onClose={() => setModuleToDelete(null)}
+          onConfirm={handleDeleteConfirm}
+          deleting={deleting}
+        />
+      )}
     </CRMPageContainer>
   );
 }

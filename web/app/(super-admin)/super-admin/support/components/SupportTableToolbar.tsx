@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Search, X, Trash2, RotateCcw, Download } from "lucide-react";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { Input } from "@/shared/ui/input";
 import {
   Select,

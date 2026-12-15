@@ -9,7 +9,7 @@ import {
   QrCode,
   Loader2,
 } from "lucide-react";
-import { CRMCard } from "@/shared/components/crm";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 

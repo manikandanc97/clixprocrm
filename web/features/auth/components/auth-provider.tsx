@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, u
 import type React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { fetchCurrentUser, loginUser, logoutUser as clearSessionToken } from "@/shared/lib/api/auth";
+import { clearCachedAccessToken, setCachedAccessToken } from "@/shared/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 import { 
   defaultRoleAccess, 
@@ -73,6 +74,11 @@ export type AuthContextState = {
 };
 
 const AuthContext = createContext<AuthContextState | null>(null);
+const AuthInitStageContext = createContext<AuthInitStage>("connecting");
+
+export function useAuthInitStage(): AuthInitStage {
+  return useContext(AuthInitStageContext);
+}
 
 const WIDGETS_BY_ROLE: Record<string, string[]> = {
   [CRM_ROLES.SUPER_ADMIN]: [
@@ -216,6 +222,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       document.body.style.removeProperty("pointer-events");
       document.body.style.removeProperty("overflow");
     }
+    clearCachedAccessToken();
     setUser(null);
     setStatus("unauthenticated");
     setInitStage("connecting");
@@ -231,16 +238,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (isLoggingOut.current) return; // prevent re-entrant calls
     isLoggingOut.current = true;
 
-    // 1. Clean up React state immediately
-    cleanupAuthState();
+    clearCachedAccessToken();
 
-    // 2. Call API to sign out (this fires the SIGNED_OUT event,
-    //    which is handled by cleanupAuthState — not logout() — to break the loop)
+    // Clear cookies & sign out Supabase BEFORE updating React auth state
+    // so ProtectedRoute's redirect to /login does not race with proxy.ts
+    // seeing stale Supabase cookies and redirecting back to /dashboard.
     try {
-      await clearSessionToken(); // hits /api/auth/logout
+      await clearSessionToken(); // hits /api/auth/logout, clears cookies & signs out Supabase
     } catch (error) {
       console.error("Logout API failed", error);
     } finally {
+      cleanupAuthState();
       isLoggingOut.current = false;
     }
   }, [cleanupAuthState]);
@@ -259,9 +267,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       let hasSessionLocal = typeof window !== "undefined" ? localStorage.getItem("has_session") : null;
       const isRemembered = typeof window !== "undefined" && localStorage.getItem("clixpro_remember_me") === "1";
       
-      // Check if Supabase has a valid session
-      const { data: { session } } = await createClient().auth.getSession();
+      // Check if Supabase has a valid session (with timeout guard to prevent infinite loading)
+      const sessionResult = await Promise.race([
+        createClient().auth.getSession(),
+        new Promise<{ data: { session: null } }>((resolve) =>
+          setTimeout(() => resolve({ data: { session: null } }), 5000)
+        ),
+      ]);
+      const session = sessionResult.data.session;
       if (session && !isLoggingOut.current) {
+        if (session.access_token) {
+          setCachedAccessToken(session.access_token);
+        }
         if (isRemembered && typeof window !== "undefined") {
           localStorage.setItem("has_session", "1");
         }
@@ -277,8 +294,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (isLoggingOut.current) return;
 
       setLoading(true);
-      setInitStage("restoring");
-
       setInitStage("loading_data");
       const currentUser = await fetchCurrentUser();
 
@@ -286,18 +301,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (isLoggingOut.current) return;
 
       if (!currentUser) {
-        if (typeof window !== "undefined") localStorage.removeItem("has_session");
+        clearCachedAccessToken();
+        if (session) {
+          // Backend rejected the active Supabase session (401); clear cookies so
+          // proxy.ts on /login does not bounce back to /dashboard.
+          await clearSessionToken();
+        } else if (typeof window !== "undefined") {
+          localStorage.removeItem("has_session");
+        }
         setStatus("unauthenticated");
         return;
       }
-      setInitStage("preparing");
       setUser(currentUser);
       setStatus("authenticated");
       setInitStage("ready");
      
     } catch (error: unknown) {
+      if (error instanceof Error && error.message === "INVITATION_REQUIRED") {
+        if (typeof window !== "undefined" && !window.location.pathname.startsWith("/invite")) {
+          window.location.href = "/invite";
+          return;
+        }
+        setStatus("unauthenticated");
+        return;
+      }
       if (error instanceof Error && error.message === "NEEDS_ONBOARDING") {
-        if (typeof window !== "undefined" && window.location.pathname !== "/onboarding") {
+        if (
+          typeof window !== "undefined" &&
+          window.location.pathname !== "/onboarding" &&
+          !window.location.pathname.startsWith("/invite")
+        ) {
           window.location.href = "/onboarding";
           return;
         }
@@ -314,7 +347,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const retryInit = useCallback(async () => {
-    hasFetched.current = false;
+    hasFetched.current = true;
     setInitError(null);
     setStatus("initializing");
     setInitStage("connecting");
@@ -369,6 +402,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hasFetched.current = true;
       const response = await loginUser({ email, password, rememberMe });
 
+      // Clear previous user's cache BEFORE marking authenticated so newly mounted
+      // queries for the incoming user are not wiped mid-flight.
+      queryClient.clear();
+
       setUser(response.data.user);
       setStatus("authenticated");
       setInitStage("ready");
@@ -377,9 +414,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (typeof window !== "undefined") {
         localStorage.setItem("has_session", "1");
       }
-      
-      // Clear cache to ensure fresh data for the new user
-      await queryClient.clear();
+
       return response.data.user;
     } catch (error: unknown) {
       // If login fails, reset hasFetched so a retry can proceed cleanly
@@ -420,7 +455,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated: status === "authenticated",
       isInitializing: status === "initializing",
       isHydrated,
-      initStage,
+      initStage: status === "authenticated" ? "ready" : "connecting",
       initError,
       login,
       logout,
@@ -428,9 +463,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       retryInit,
       hasPermission,
     };
-  }, [status, user, access, login, logout, refreshUser, retryInit, loading, isHydrated, initStage, initError, hasPermission]);
+  }, [status, user, access, login, logout, refreshUser, retryInit, loading, isHydrated, initError, hasPermission]);
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      <AuthInitStageContext.Provider value={initStage}>
+        {children}
+      </AuthInitStageContext.Provider>
+    </AuthContext.Provider>
+  );
 
 }
 

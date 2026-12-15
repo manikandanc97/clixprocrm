@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import ProtectedRoute from "@/features/auth/components/protected-route";
 import { SidebarProvider } from "@/features/dashboard/components/SidebarContext";
+import { SettingsProvider } from "@/features/dashboard/components/SettingsContext";
 import DashboardShell from "@/features/dashboard/components/DashboardShell";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { GlobalModalManager } from "@/shared/components/GlobalModalManager";
@@ -67,22 +68,26 @@ export default function DashboardLayout({
 
   return (
     <ProtectedRoute>
-      <TooltipProvider>
-        <SidebarProvider>
-          <DashboardShell>
-            {children}
-          </DashboardShell>
-          <DashboardCelebration />
-          <GlobalModalManager />
-          <MfaChallengeModal
-            open={showMfaModal}
-            onOpenChange={setShowMfaModal}
-            onSuccess={() => {
-              queryClient.invalidateQueries();
-            }}
-          />
-        </SidebarProvider>
-      </TooltipProvider>
+      <SettingsProvider>
+        <TooltipProvider>
+          <SidebarProvider>
+            <DashboardShell>
+              {children}
+            </DashboardShell>
+            <DashboardCelebration />
+            <GlobalModalManager />
+            {showMfaModal && (
+              <MfaChallengeModal
+                open={showMfaModal}
+                onOpenChange={setShowMfaModal}
+                onSuccess={() => {
+                  queryClient.invalidateQueries();
+                }}
+              />
+            )}
+          </SidebarProvider>
+        </TooltipProvider>
+      </SettingsProvider>
     </ProtectedRoute>
   );
 }

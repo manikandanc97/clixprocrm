@@ -23,7 +23,7 @@ import {
 import { LucideIcon, Save, X, Check, Loader2, AlertTriangle } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 
 export interface ContextualSettingSection {
   id: string;

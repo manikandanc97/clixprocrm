@@ -13,7 +13,7 @@ import SessionsSettings from "@/features/settings/components/SessionsSettings";
 import AuditLogSettings from "@/features/settings/components/AuditLogSettings";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { CRMPageContainer } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
 import { cn } from "@/shared/lib/utils";
 import { useAuth } from "@/features/auth/components/auth-provider";
 import {

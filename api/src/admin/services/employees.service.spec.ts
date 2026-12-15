@@ -20,6 +20,21 @@ jest.mock('@supabase/supabase-js', () => ({
 describe('EmployeesService Security - Account Takeover Prevention', () => {
   let service: EmployeesService;
   let prismaMock: any;
+  const origSupabaseUrl = process.env.SUPABASE_URL;
+  const origServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  afterAll(() => {
+    if (origSupabaseUrl === undefined) {
+      delete process.env.SUPABASE_URL;
+    } else {
+      process.env.SUPABASE_URL = origSupabaseUrl;
+    }
+    if (origServiceRoleKey === undefined) {
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    } else {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = origServiceRoleKey;
+    }
+  });
 
   beforeEach(async () => {
     process.env.SUPABASE_URL = 'https://mock.supabase.co';
@@ -45,6 +60,7 @@ describe('EmployeesService Security - Account Takeover Prevention', () => {
         upsert: jest.fn().mockResolvedValue({
           id: 'inv-1',
           email: 'existing-user@example.com',
+          expiresAt: new Date(Date.now() + 86400000),
           createdAt: new Date(),
         }),
         deleteMany: jest.fn(),
@@ -60,6 +76,9 @@ describe('EmployeesService Security - Account Takeover Prevention', () => {
       },
       department: {
         findFirst: jest.fn(),
+      },
+      auditLog: {
+        create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
       },
       withTenantContext: jest
         .fn()

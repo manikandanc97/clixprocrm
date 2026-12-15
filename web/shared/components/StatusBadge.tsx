@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 import { Badge } from "@/shared/ui/badge";
 import { cn } from "@/shared/lib/utils";

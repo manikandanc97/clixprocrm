@@ -3,7 +3,8 @@ import { createClient } from "@/lib/supabase/client";
 
 export function getApiBaseUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL) {
-    return process.env.NEXT_PUBLIC_API_URL.replace(/\/+$/, '');
+    const cleaned = process.env.NEXT_PUBLIC_API_URL.replace(/\/+$/, '');
+    return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
   }
 
   // When running in the browser on localhost or 127.0.0.1 during development
@@ -12,11 +13,11 @@ export function getApiBaseUrl(): string {
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1';
     if (isLocalhost) {
-      return 'http://localhost:4000/api';
+      return 'http://127.0.0.1:4000/api';
     }
   }
 
-  return 'http://localhost:4000/api';
+  return 'http://127.0.0.1:4000/api';
 }
 
 export const API_URL = getApiBaseUrl();
@@ -35,12 +36,15 @@ let cachedAccessToken: string | null = null;
 let sessionInitPromise: Promise<string | null> | null = null;
 let isAuthListenerInitialized = false;
 
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
+
 export function setCachedAccessToken(token: string | null): void {
   cachedAccessToken = token;
 }
 
 export function clearCachedAccessToken(): void {
   cachedAccessToken = null;
+  inFlightGetRequests.clear();
 }
 
 export function getCachedAccessToken(): string | null {
@@ -50,10 +54,30 @@ export function getCachedAccessToken(): string | null {
 function extractTokenFromCookie(): string | null {
   if (typeof document === "undefined") return null;
   try {
-    const match = document.cookie.match(/sb-[^=]+-auth-token=([^;]+)/);
-    if (match) {
-      const raw = decodeURIComponent(match[1]);
-      const cleaned = raw.startsWith("base64-") ? atob(raw.slice(7)) : raw;
+    const cookies = document.cookie.split(";").map((c) => c.trim());
+    let rawValue: string | null = null;
+
+    // 1. Single-cookie format: sb-<ref>-auth-token=...
+    const single = cookies.find((c) => /^sb-[^=]+-auth-token=/.test(c));
+    if (single) {
+      rawValue = decodeURIComponent(single.split("=").slice(1).join("="));
+    } else {
+      // 2. Chunked-cookie format: sb-<ref>-auth-token.0=..., .1=...
+      const chunks = cookies
+        .map((c) => {
+          const m = c.match(/^sb-[^=]+-auth-token\.(\d+)=(.*)$/);
+          return m ? { index: Number(m[1]), value: m[2] } : null;
+        })
+        .filter((x): x is { index: number; value: string } => x !== null)
+        .sort((a, b) => a.index - b.index);
+
+      if (chunks.length > 0) {
+        rawValue = decodeURIComponent(chunks.map((c) => c.value).join(""));
+      }
+    }
+
+    if (rawValue) {
+      const cleaned = rawValue.startsWith("base64-") ? atob(rawValue.slice(7)) : rawValue;
       const parsed = JSON.parse(cleaned);
       if (parsed?.access_token && typeof parsed.access_token === "string") {
         return parsed.access_token;
@@ -247,15 +271,14 @@ client.interceptors.response.use(
 // In-flight GET request deduplication:
 // If multiple components or hooks trigger a GET request to the exact same URL + params concurrently,
 // share the existing in-flight Promise and clear it immediately upon completion.
-const inFlightGetRequests = new Map<string, Promise<unknown>>();
 const originalGet = client.get.bind(client);
 
 client.get = function <T = unknown, R = AxiosResponse<T>, D = unknown>(
   url: string,
   config?: AxiosRequestConfig<D>
 ): Promise<R> {
-  if (typeof window === "undefined") {
-    return originalGet(url, config);
+  if (typeof window === "undefined" || config?.signal) {
+    return originalGet<T, R, D>(url, config) as Promise<R>;
   }
 
   const currency = localStorage.getItem("orbit_currency") || "INR";
@@ -266,12 +289,16 @@ client.get = function <T = unknown, R = AxiosResponse<T>, D = unknown>(
     return inFlightGetRequests.get(dedupeKey) as Promise<R>;
   }
 
-  const fetchPromise = originalGet<T, R, D>(url, config);
-  const fallbackTimeout = new Promise<R>((_, reject) =>
-    setTimeout(() => reject(new Error("Axios request deduplication timeout")), 25000)
-  );
+  const fetchPromise = originalGet<T, R, D>(url, config) as Promise<R>;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const fallbackTimeout = new Promise<R>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error("Axios request deduplication timeout")), 25000);
+  });
 
   const promise = Promise.race([fetchPromise, fallbackTimeout]).finally(() => {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
     inFlightGetRequests.delete(dedupeKey);
   });
 

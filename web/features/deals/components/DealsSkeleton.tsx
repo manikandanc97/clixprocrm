@@ -1,4 +1,5 @@
-import { CRMPageContainer, CRMPageHeader } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
 import { KanbanSkeleton } from "@/shared/components/skeletons";
 import { Handshake, Plus, Settings } from "lucide-react";
 

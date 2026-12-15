@@ -6,7 +6,7 @@ import { Target, Settings, ArrowUpRight } from "lucide-react";
 import { RevenueTargetType } from "@/shared/types/report";
 import { useCurrency } from "@/shared/hooks/use-currency";
 import { Button } from "@/shared/ui/button";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 
 interface RevenueTargetProps {
   data: RevenueTargetType | null;

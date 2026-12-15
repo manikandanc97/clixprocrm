@@ -9,7 +9,7 @@ import {
   Check,
   UserCheck,
 } from "lucide-react";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { PlatformSupportTicket } from "@/shared/lib/api/super-admin.api";
 import {
   CRMDataTable,

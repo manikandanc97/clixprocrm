@@ -18,9 +18,9 @@ import { useCRMStore } from "@/shared/store/useCRMStore";
 export function useDashboardData(timeframeProp?: string) {
   const storeTimeframe = useCRMStore((state) => state.activeTimeframe);
   const timeframe = timeframeProp || storeTimeframe;
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
   return useQuery({
-    queryKey: ["dashboardData", timeframe],
+    queryKey: ["dashboardData", user?.tenantId ?? "anon", user?.id ?? "anon", timeframe],
     queryFn: () => fetchDashboardData(timeframe),
     enabled: isHydrated && isAuthenticated,
     staleTime: 2 * 60 * 1000, // 2 minutes
@@ -32,9 +32,9 @@ export function useDashboardData(timeframeProp?: string) {
 }
 
 export function useRevenueGrowth(filter: string = "Year") {
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
   return useQuery({
-    queryKey: ["revenueGrowth", filter],
+    queryKey: ["revenueGrowth", user?.tenantId ?? "anon", user?.id ?? "anon", filter],
     queryFn: () => fetchRevenueGrowth(filter),
     enabled: isHydrated && isAuthenticated,
     staleTime: 3 * 60 * 1000,
@@ -44,9 +44,9 @@ export function useRevenueGrowth(filter: string = "Year") {
 }
 
 export function useHotLeads() {
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
   return useQuery({
-    queryKey: ["hotLeads"],
+    queryKey: ["hotLeads", user?.tenantId ?? "anon", user?.id ?? "anon"],
     queryFn: fetchHotLeads,
     enabled: isHydrated && isAuthenticated,
     staleTime: 3 * 60 * 1000,
@@ -56,9 +56,9 @@ export function useHotLeads() {
 }
 
 export function useMeetings() {
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
   return useQuery({
-    queryKey: ["meetings"],
+    queryKey: ["meetings", user?.tenantId ?? "anon", user?.id ?? "anon"],
     queryFn: fetchMeetings,
     enabled: isHydrated && isAuthenticated,
     staleTime: 3 * 60 * 1000,
@@ -68,9 +68,9 @@ export function useMeetings() {
 }
 
 export function useNotifications() {
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
   return useQuery({
-    queryKey: ["notifications"],
+    queryKey: ["notifications", user?.tenantId ?? "anon", user?.id ?? "anon"],
     queryFn: fetchNotifications,
     enabled: isHydrated && isAuthenticated,
     staleTime: 2 * 60 * 1000,
@@ -131,9 +131,9 @@ export function useCreateTestNotification() {
 }
 
 export function useAiInsights() {
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
   return useQuery({
-    queryKey: ["aiInsights"],
+    queryKey: ["aiInsights", user?.tenantId ?? "anon", user?.id ?? "anon"],
     queryFn: fetchAiInsights,
     enabled: isHydrated && isAuthenticated,
     staleTime: 5 * 60 * 1000,
@@ -173,11 +173,12 @@ export function useDashboardInitializer(timeframeProp?: string) {
 }
 
 export function useGlobalSearch(query: string) {
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
+  const trimmed = query.trim();
   return useQuery({
-    queryKey: ["globalSearch", query],
-    queryFn: () => SearchService.fetchGlobalSearch(query),
-    enabled: isHydrated && isAuthenticated && query.length >= 2,
+    queryKey: ["globalSearch", user?.tenantId ?? "anon", user?.id ?? "anon", trimmed],
+    queryFn: ({ signal }) => SearchService.fetchGlobalSearch(trimmed, signal),
+    enabled: isHydrated && isAuthenticated && trimmed.length >= 2,
     staleTime: 60 * 1000,
     gcTime: 5 * 60 * 1000,
     retry: 1,

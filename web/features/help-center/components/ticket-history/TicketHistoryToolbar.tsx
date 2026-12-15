@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import {
   Search,
   X,

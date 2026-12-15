@@ -14,7 +14,7 @@ import {
 } from "@/shared/hooks/use-dashboard";
 import { useAnalytics } from "@/shared/hooks/use-analytics";
 import { Button } from "@/shared/ui/button";
-import { CRMPageContainer } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
 import { useCRMStore } from "@/shared/store/useCRMStore";
 
 // Standard dynamic imports

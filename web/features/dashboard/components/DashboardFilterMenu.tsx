@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Filter } from "lucide-react";
 import { Button } from "@/shared/ui/button";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,

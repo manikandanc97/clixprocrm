@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   Receipt,
@@ -32,25 +33,49 @@ import {
 } from "@/shared/lib/api/super-admin.api";
 import { useCurrency } from "@/shared/hooks/use-currency";
 import { toast } from "sonner";
-import {
-  CRMPageContainer,
-  CRMPageHeader,
-  CRMMetricsGrid,
-  CRMMetricCard,
-} from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
+import { CRMMetricCard } from "@/shared/components/crm/CRMMetricCard";
+import { Skeleton } from "@/shared/ui/skeleton";
 import { useIsClient } from "@/shared/hooks/use-is-client";
 
 import {
   exportInvoicesToCSV,
   exportSubscriptionsToCSV,
 } from "./utils/billing-formatters.util";
-import { BillingOverviewTab } from "./components/BillingOverviewTab";
-import { BillingSubscriptionsTab } from "./components/BillingSubscriptionsTab";
-import { BillingInvoicesTab } from "./components/BillingInvoicesTab";
-import { BillingSettingsTab } from "./components/BillingSettingsTab";
-import { BillingSubscriptionModal } from "./components/BillingSubscriptionModal";
-import { BillingRefundModal } from "./components/BillingRefundModal";
-import { BillingInvoiceViewModal } from "./components/BillingInvoiceViewModal";
+
+const BillingTabSkeleton = () => (
+  <div className="space-y-4">
+    <Skeleton className="h-[320px] w-full rounded-xl" />
+  </div>
+);
+
+const BillingOverviewTab = dynamic(
+  () => import("./components/BillingOverviewTab").then((m) => m.BillingOverviewTab),
+  { loading: () => <BillingTabSkeleton /> }
+);
+const BillingSubscriptionsTab = dynamic(
+  () => import("./components/BillingSubscriptionsTab").then((m) => m.BillingSubscriptionsTab),
+  { loading: () => <BillingTabSkeleton /> }
+);
+const BillingInvoicesTab = dynamic(
+  () => import("./components/BillingInvoicesTab").then((m) => m.BillingInvoicesTab),
+  { loading: () => <BillingTabSkeleton /> }
+);
+const BillingSettingsTab = dynamic(
+  () => import("./components/BillingSettingsTab").then((m) => m.BillingSettingsTab),
+  { loading: () => <BillingTabSkeleton /> }
+);
+const BillingSubscriptionModal = dynamic(
+  () => import("./components/BillingSubscriptionModal").then((m) => m.BillingSubscriptionModal)
+);
+const BillingRefundModal = dynamic(
+  () => import("./components/BillingRefundModal").then((m) => m.BillingRefundModal)
+);
+const BillingInvoiceViewModal = dynamic(
+  () => import("./components/BillingInvoiceViewModal").then((m) => m.BillingInvoiceViewModal)
+);
 
 export default function PlatformBillingAdminPage() {
   const router = useRouter();
@@ -600,43 +625,49 @@ export default function PlatformBillingAdminPage() {
       )}
 
       {/* CREATE / CONFIGURE SUBSCRIPTION MODAL */}
-      <BillingSubscriptionModal
-        open={isCreateSubModalOpen}
-        onClose={() => setIsCreateSubModalOpen(false)}
-        onSubmit={handleCreateSubscriptionSubmit}
-        selectedTenantId={selectedTenantId}
-        setSelectedTenantId={setSelectedTenantId}
-        selectedPlanId={selectedPlanId}
-        setSelectedPlanId={setSelectedPlanId}
-        selectedBillingCycle={selectedBillingCycle}
-        setSelectedBillingCycle={setSelectedBillingCycle}
-        selectedSeats={selectedSeats}
-        setSelectedSeats={setSelectedSeats}
-        organizations={organizations}
-        isSubmitting={isSubmittingSub}
-      />
+      {isCreateSubModalOpen && (
+        <BillingSubscriptionModal
+          open={isCreateSubModalOpen}
+          onClose={() => setIsCreateSubModalOpen(false)}
+          onSubmit={handleCreateSubscriptionSubmit}
+          selectedTenantId={selectedTenantId}
+          setSelectedTenantId={setSelectedTenantId}
+          selectedPlanId={selectedPlanId}
+          setSelectedPlanId={setSelectedPlanId}
+          selectedBillingCycle={selectedBillingCycle}
+          setSelectedBillingCycle={setSelectedBillingCycle}
+          selectedSeats={selectedSeats}
+          setSelectedSeats={setSelectedSeats}
+          organizations={organizations}
+          isSubmitting={isSubmittingSub}
+        />
+      )}
 
       {/* PLATFORM REFUND MODAL */}
-      <BillingRefundModal
-        open={isRefundModalOpen}
-        onClose={() => setIsRefundModalOpen(false)}
-        onSubmit={handleRefundSubmit}
-        refundTargetInvoice={refundTargetInvoice}
-        refundAmount={refundAmount}
-        setRefundAmount={setRefundAmount}
-        refundReason={refundReason}
-        setRefundReason={setRefundReason}
-        isProcessing={isProcessingRefund}
-        formatCurrency={formatCurrency}
-      />
+      {isRefundModalOpen && (
+        <BillingRefundModal
+          open={isRefundModalOpen}
+          onClose={() => setIsRefundModalOpen(false)}
+          onSubmit={handleRefundSubmit}
+          refundTargetInvoice={refundTargetInvoice}
+          refundAmount={refundAmount}
+          setRefundAmount={setRefundAmount}
+          refundReason={refundReason}
+          setRefundReason={setRefundReason}
+          isProcessing={isProcessingRefund}
+          formatCurrency={formatCurrency}
+        />
+      )}
 
       {/* VIEW INVOICE PREVIEW MODAL */}
-      <BillingInvoiceViewModal
-        open={viewInvoiceModalOpen}
-        onClose={() => setViewInvoiceModalOpen(false)}
-        selectedInvoice={selectedInvoice}
-        formatCurrency={formatCurrency}
-      />
+      {viewInvoiceModalOpen && (
+        <BillingInvoiceViewModal
+          open={viewInvoiceModalOpen}
+          onClose={() => setViewInvoiceModalOpen(false)}
+          selectedInvoice={selectedInvoice}
+          formatCurrency={formatCurrency}
+        />
+      )}
     </CRMPageContainer>
   );
 }

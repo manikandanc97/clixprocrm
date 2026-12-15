@@ -6,6 +6,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  coalesceInFlight,
+  ensureUserAndTenantVersions,
+} from '../distributed-auth-cache.util';
 import { AuthorizationCacheService } from './authorization-cache.service';
 import {
   DATA_SCOPE_HIERARCHY,
@@ -107,7 +111,12 @@ export class AuthorizationService {
     }
 
     // Evaluate Data Scope against the target record
-    return this.evaluateDataScope(userContext, highestScope, record);
+    return this.evaluateDataScope(
+      userContext,
+      highestScope,
+      record,
+      normalizedReq,
+    );
   }
 
   /**
@@ -133,67 +142,82 @@ export class AuthorizationService {
     tenantId: string,
     userId: string,
   ): Promise<Map<string, DataScope>> {
-    const cached = this.cache.getPermissions(tenantId, userId);
-    if (cached) {
-      return cached.permissions;
+    if (!this.prisma) {
+      const cached = await this.cache.getPermissionsAsync(tenantId, userId);
+      return cached ? cached.permissions : new Map<string, DataScope>();
     }
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
-      const tenantUser = await (tx as any).tenantUser.findFirst({
-        where: { tenantId, userId, status: 'ACTIVE' },
-        include: {
-          role: {
-            include: { permissions: true },
+    return coalesceInFlight(`authz:perms:${tenantId}:${userId}`, async () => {
+      const preFetchVersions = await ensureUserAndTenantVersions(
+        userId,
+        tenantId,
+      );
+      return this.prisma.withTenantContext({ tenantId }, async (tx) => {
+        const tenantUser = await (tx as any).tenantUser.findFirst({
+          where: { tenantId, userId, status: 'ACTIVE' },
+          include: {
+            role: {
+              include: { permissions: true },
+            },
           },
-        },
-      });
+        });
 
-      const permMap = new Map<string, DataScope>();
-      if (!tenantUser || !tenantUser.role || !tenantUser.role.isActive) {
-        this.cache.setPermissions(tenantId, userId, permMap, false, false);
-        return permMap;
-      }
+        const permMap = new Map<string, DataScope>();
+        if (!tenantUser || !tenantUser.role || !tenantUser.role.isActive) {
+          await this.cache.setPermissionsAsync(
+            tenantId,
+            userId,
+            permMap,
+            false,
+            false,
+            preFetchVersions,
+          );
+          return permMap;
+        }
 
-      const isOrgOwner = !!tenantUser.isOrgOwner;
-      const isSuperAdmin = false;
+        const isOrgOwner = !!tenantUser.isOrgOwner;
+        const isSuperAdmin = false;
 
-      const role = tenantUser.role;
-      const roleName = (role.name || '')
-        .toUpperCase()
-        .trim()
-        .replace(/[\s_]+/g, '');
+        const role = tenantUser.role;
+        const roleName = (role.name || '')
+          .toUpperCase()
+          .trim()
+          .replace(/[\s_]+/g, '');
 
-      if (
-        roleName === 'ADMIN' ||
-        roleName === 'SUPERADMIN' ||
-        roleName === 'OWNER' ||
-        isOrgOwner
-      ) {
-        permMap.set('all', 'ORGANIZATION');
-      } else if (role.permissions && Array.isArray(role.permissions)) {
-        for (const p of role.permissions) {
-          if (p.hasAccess) {
-            const scope = (p.scope as DataScope) || 'ORGANIZATION';
-            const modKey = (p.module || '').toLowerCase().trim();
-            const existingScope = permMap.get(modKey);
-            if (
-              !existingScope ||
-              DATA_SCOPE_HIERARCHY[scope] > DATA_SCOPE_HIERARCHY[existingScope]
-            ) {
-              permMap.set(modKey, scope);
+        if (
+          roleName === 'ADMIN' ||
+          roleName === 'SUPERADMIN' ||
+          roleName === 'OWNER' ||
+          isOrgOwner
+        ) {
+          permMap.set('all', 'ORGANIZATION');
+        } else if (role.permissions && Array.isArray(role.permissions)) {
+          for (const p of role.permissions) {
+            if (p.hasAccess) {
+              const scope = (p.scope as DataScope) || 'ORGANIZATION';
+              const modKey = (p.module || '').toLowerCase().trim();
+              const existingScope = permMap.get(modKey);
+              if (
+                !existingScope ||
+                DATA_SCOPE_HIERARCHY[scope] >
+                  DATA_SCOPE_HIERARCHY[existingScope]
+              ) {
+                permMap.set(modKey, scope);
+              }
             }
           }
         }
-      }
 
-      this.cache.setPermissions(
-        tenantId,
-        userId,
-        permMap,
-        isOrgOwner,
-        isSuperAdmin,
-      );
-      return permMap;
+        await this.cache.setPermissionsAsync(
+          tenantId,
+          userId,
+          permMap,
+          isOrgOwner,
+          isSuperAdmin,
+          preFetchVersions,
+        );
+        return permMap;
+      });
     });
   }
 
@@ -204,9 +228,11 @@ export class AuthorizationService {
     userContext: UserAuthContext,
     scope: DataScope,
     record: RecordAccessContext,
+    permission?: string,
   ): Promise<boolean> {
     const tenantId = userContext.tenantId!;
     const userId = userContext.userId;
+    const action = permission?.split(':')[2];
 
     switch (scope) {
       case 'ORGANIZATION':
@@ -214,19 +240,34 @@ export class AuthorizationService {
         return !record.tenantId || record.tenantId === tenantId;
 
       case 'OWN':
-        // Record is assigned to or created/owned by user
-        return (
-          record.ownerId === userId ||
-          record.assignedToId === userId ||
-          record.createdById === userId ||
-          record.userId === userId
-        );
+        // Record is assigned to or created/owned by user, or explicitly shared
+        if (this.evaluateOwn(userId, record)) return true;
+        if (record.id) {
+          return this.hasRecordShare(
+            tenantId,
+            userId,
+            record.id,
+            record.resourceType,
+            action,
+          );
+        }
+        return false;
 
       case 'TEAM': {
         if (this.evaluateOwn(userId, record)) return true;
         const userTeams = await this.getUserTeamIds(tenantId, userId);
         if (record.teamId && userTeams.includes(record.teamId)) {
           return true;
+        }
+        if (record.id) {
+          return this.hasRecordShare(
+            tenantId,
+            userId,
+            record.id,
+            record.resourceType,
+            action,
+            userTeams,
+          );
         }
         return false;
       }
@@ -239,6 +280,15 @@ export class AuthorizationService {
         if (recordOwner && subordinates.includes(recordOwner)) {
           return true;
         }
+        if (record.id) {
+          return this.hasRecordShare(
+            tenantId,
+            userId,
+            record.id,
+            record.resourceType,
+            action,
+          );
+        }
         return false;
       }
 
@@ -247,13 +297,30 @@ export class AuthorizationService {
         if (userContext.branchId && record.branchId === userContext.branchId) {
           return true;
         }
+        if (record.id) {
+          return this.hasRecordShare(
+            tenantId,
+            userId,
+            record.id,
+            record.resourceType,
+            action,
+          );
+        }
         return false;
       }
 
       case 'SHARED': {
         if (this.evaluateOwn(userId, record)) return true;
         if (record.id) {
-          return this.hasRecordShare(tenantId, userId, record.id);
+          const userTeams = await this.getUserTeamIds(tenantId, userId);
+          return this.hasRecordShare(
+            tenantId,
+            userId,
+            record.id,
+            record.resourceType,
+            action,
+            userTeams,
+          );
         }
         return false;
       }
@@ -272,6 +339,25 @@ export class AuthorizationService {
     );
   }
 
+  private isSharePermissionSufficient(
+    sharePermission: string | undefined | null,
+    requiredAction?: string,
+  ): boolean {
+    if (!sharePermission || !requiredAction) return true;
+    const perm = sharePermission.toLowerCase().trim();
+    const act = requiredAction.toLowerCase().trim();
+
+    if (perm === 'full' || perm === 'manage' || perm === 'admin') return true;
+    if (act === 'view' || act === 'read') return true;
+    if (act === 'edit' || act === 'update') {
+      return perm === 'edit' || perm === 'write';
+    }
+    if (act === 'delete') {
+      return perm === 'delete';
+    }
+    return perm === act;
+  }
+
   /**
    * Checks explicit record shares
    */
@@ -279,19 +365,69 @@ export class AuthorizationService {
     tenantId: string,
     userId: string,
     recordId: string,
+    resourceType?: string,
+    requiredAction?: string,
+    teamIds: string[] = [],
   ): Promise<boolean> {
     try {
+      const recipientOr: any[] = [{ sharedWithUserId: userId }];
+      if (teamIds.length > 0) {
+        recipientOr.push({ sharedWithTeamId: { in: teamIds } });
+      }
+
       const share = await this.prisma.recordShare.findFirst({
         where: {
           tenantId,
           resourceId: recordId,
-          sharedWithUserId: userId,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          ...(resourceType ? { resourceType } : {}),
+          AND: [
+            { OR: recipientOr },
+            { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+          ],
         },
       });
-      return !!share;
+      if (!share) return false;
+      return this.isSharePermissionSufficient(
+        (share as any).permission,
+        requiredAction,
+      );
     } catch {
       return false;
+    }
+  }
+
+  private async getSharedRecordIds(
+    tenantId: string,
+    userId: string,
+    entityType: string,
+    requiredAction?: string,
+    teamIds: string[] = [],
+  ): Promise<string[]> {
+    try {
+      const recipientOr: any[] = [{ sharedWithUserId: userId }];
+      if (teamIds.length > 0) {
+        recipientOr.push({ sharedWithTeamId: { in: teamIds } });
+      }
+
+      const shares = await this.prisma.recordShare.findMany({
+        where: {
+          tenantId,
+          resourceType: entityType,
+          AND: [
+            { OR: recipientOr },
+            { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+          ],
+        },
+        select: { resourceId: true, permission: true },
+      });
+
+      return shares
+        .filter((s: any) =>
+          this.isSharePermissionSufficient(s.permission, requiredAction),
+        )
+        .map((s: any) => s.resourceId);
+    } catch {
+      return [];
     }
   }
 
@@ -299,10 +435,16 @@ export class AuthorizationService {
    * Resolves all team IDs user belongs to
    */
   async getUserTeamIds(tenantId: string, userId: string): Promise<string[]> {
-    const cached = this.cache.getTeams(tenantId, userId);
-    if (cached) return cached;
+    if (!this.prisma) {
+      const cached = await this.cache.getTeamsAsync(tenantId, userId);
+      return cached || [];
+    }
 
     try {
+      const preFetchVersions = await ensureUserAndTenantVersions(
+        userId,
+        tenantId,
+      );
       const memberships = await this.prisma.teamMember.findMany({
         where: { tenantId, userId },
         select: { teamId: true },
@@ -319,7 +461,12 @@ export class AuthorizationService {
         ]),
       );
 
-      this.cache.setTeams(tenantId, userId, teamIds);
+      await this.cache.setTeamsAsync(
+        tenantId,
+        userId,
+        teamIds,
+        preFetchVersions,
+      );
       return teamIds;
     } catch {
       return [];
@@ -333,9 +480,15 @@ export class AuthorizationService {
     tenantId: string,
     userId: string,
   ): Promise<string[]> {
-    const cached = this.cache.getHierarchy(tenantId, userId);
-    if (cached) return cached;
+    if (!this.prisma) {
+      const cached = await this.cache.getHierarchyAsync(tenantId, userId);
+      return cached || [];
+    }
 
+    const preFetchVersions = await ensureUserAndTenantVersions(
+      userId,
+      tenantId,
+    );
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       // Find direct and indirect subordinates
       const allMemberships = await (tx as any).tenantUser.findMany({
@@ -371,7 +524,12 @@ export class AuthorizationService {
         }
       }
 
-      this.cache.setHierarchy(tenantId, userId, subordinateUserIds);
+      await this.cache.setHierarchyAsync(
+        tenantId,
+        userId,
+        subordinateUserIds,
+        preFetchVersions,
+      );
       return subordinateUserIds;
     });
   }
@@ -428,6 +586,36 @@ export class AuthorizationService {
     }
 
     const userId = userContext.userId;
+    const action = normalizedReq.split(':')[2];
+    const isQuotation = entityType.toLowerCase() === 'quotation';
+    const buildOwnerOr = (ids: string | string[]) => {
+      const matcher = Array.isArray(ids) ? { in: ids } : ids;
+      if (isQuotation) {
+        return [{ assignedToId: matcher }];
+      }
+      return [
+        { assignedToId: matcher },
+        { ownerId: matcher },
+        { createdById: matcher },
+      ];
+    };
+
+    const teamIds =
+      highestScope === 'TEAM' || highestScope === 'SHARED'
+        ? await this.getUserTeamIds(tenantId, userId)
+        : [];
+    const sharedIds =
+      highestScope !== 'ORGANIZATION'
+        ? await this.getSharedRecordIds(
+            tenantId,
+            userId,
+            entityType,
+            action,
+            teamIds,
+          )
+        : [];
+    const sharedFilter =
+      sharedIds.length > 0 ? [{ id: { in: sharedIds } }] : [];
 
     switch (highestScope) {
       case 'ORGANIZATION':
@@ -437,23 +625,17 @@ export class AuthorizationService {
         return {
           tenantId,
           deletedAt: null,
-          OR: [
-            { assignedToId: userId },
-            { ownerId: userId },
-            { createdById: userId },
-          ],
+          OR: [...buildOwnerOr(userId), ...sharedFilter],
         };
 
       case 'TEAM': {
-        const teamIds = await this.getUserTeamIds(tenantId, userId);
         return {
           tenantId,
           deletedAt: null,
           OR: [
-            { assignedToId: userId },
-            { ownerId: userId },
-            { createdById: userId },
+            ...buildOwnerOr(userId),
             ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
+            ...sharedFilter,
           ],
         };
       }
@@ -464,11 +646,7 @@ export class AuthorizationService {
         return {
           tenantId,
           deletedAt: null,
-          OR: [
-            { assignedToId: { in: allowedUserIds } },
-            { ownerId: { in: allowedUserIds } },
-            { createdById: { in: allowedUserIds } },
-          ],
+          OR: [...buildOwnerOr(allowedUserIds), ...sharedFilter],
         };
       }
 
@@ -477,11 +655,7 @@ export class AuthorizationService {
           return {
             tenantId,
             deletedAt: null,
-            OR: [
-              { assignedToId: userId },
-              { ownerId: userId },
-              { createdById: userId },
-            ],
+            OR: [...buildOwnerOr(userId), ...sharedFilter],
           };
         }
         return {
@@ -489,21 +663,24 @@ export class AuthorizationService {
           deletedAt: null,
           OR: [
             { branchId: userContext.branchId },
-            { assignedToId: userId },
-            { ownerId: userId },
+            ...buildOwnerOr(userId),
+            ...sharedFilter,
           ],
         };
       }
+
+      case 'SHARED':
+        return {
+          tenantId,
+          deletedAt: null,
+          OR: [...buildOwnerOr(userId), ...sharedFilter],
+        };
 
       default:
         return {
           tenantId,
           deletedAt: null,
-          OR: [
-            { assignedToId: userId },
-            { ownerId: userId },
-            { createdById: userId },
-          ],
+          OR: [...buildOwnerOr(userId), ...sharedFilter],
         };
     }
   }
@@ -576,8 +753,8 @@ export class AuthorizationService {
       });
 
       // Invalidate caches
-      this.cache.invalidateUser(tenantId, currentOwnerUserId);
-      this.cache.invalidateUser(tenantId, newOwnerUserId);
+      await this.cache.invalidateUserAsync(tenantId, currentOwnerUserId);
+      await this.cache.invalidateUserAsync(tenantId, newOwnerUserId);
 
       // Create sealed audit log
       await this.prisma.createSealedAuditLog(

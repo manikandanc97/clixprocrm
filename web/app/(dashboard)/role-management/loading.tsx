@@ -1,6 +1,7 @@
 "use client";
 
-import { CRMPageContainer, CRMPageHeader } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
 import { Shield } from "lucide-react";
 import { RoleManagementSkeleton } from "./RoleManagementSkeleton";
 

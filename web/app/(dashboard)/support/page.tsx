@@ -7,7 +7,7 @@ import { SupportTicketForm } from "@/features/help-center/components/SupportTick
 import { TicketHistoryList } from "@/features/help-center/components/TicketHistoryList";
 import { DocumentationHub } from "@/features/help-center/components/DocumentationHub";
 import { ReleaseNotesView } from "@/features/help-center/components/ReleaseNotesView";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import {
   LifeBuoy,
   BookOpen,

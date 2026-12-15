@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 import { Sparkles, Zap, ShieldCheck, Box, Building2 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";

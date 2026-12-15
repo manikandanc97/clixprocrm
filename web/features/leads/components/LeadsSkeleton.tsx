@@ -1,5 +1,7 @@
 import React from "react";
-import { CRMPageContainer, CRMPageHeader, CRMTableCard } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
+import { CRMTableCard } from "@/shared/components/crm/CRMTableCard";
 import { 
   ToolbarSkeleton, 
   TableSkeleton 

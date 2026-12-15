@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { escapeCsvValue } from "@/lib/spreadsheet-security";
+import { triggerBlobDownload } from "@/lib/bulk-import-utils";
 import { 
   BarChart3, 
   Download, 
@@ -16,7 +18,10 @@ import { PageErrorState } from "@/shared/components/crm/PageFeedbackStates";
 import { ReportsSkeleton } from "@/features/reports/components/ReportsSkeleton";
 import { useReports } from "@/shared/hooks/use-crm";
 import { useCurrency } from "@/shared/hooks/use-currency";
-import { CRMMetricCard, CRMPageContainer, CRMPageHeader, CRMMetricsGrid } from "@/shared/components/crm";
+import { CRMMetricCard } from "@/shared/components/crm/CRMMetricCard";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
 import { Button } from "@/shared/ui/button";
 import {
   DropdownMenu,
@@ -55,11 +60,36 @@ const PERIOD_LABELS: Record<PeriodKey, string> = {
   this_year: "This Year",
 };
 
+function getPeriodFilters(period: PeriodKey): { startDate?: string; endDate?: string } {
+  const now = new Date();
+  if (period === "all") return {};
+  if (period === "today") {
+    return { startDate: new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString() };
+  }
+  if (period === "this_week") {
+    const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    return { startDate: startOfWeek.toISOString() };
+  }
+  if (period === "this_month") {
+    return { startDate: new Date(now.getFullYear(), now.getMonth(), 1).toISOString() };
+  }
+  if (period === "this_quarter") {
+    const quarterMonth = Math.floor(now.getMonth() / 3) * 3;
+    return { startDate: new Date(now.getFullYear(), quarterMonth, 1).toISOString() };
+  }
+  if (period === "this_year") {
+    return { startDate: new Date(now.getFullYear(), 0, 1).toISOString() };
+  }
+  return {};
+}
+
 const ReportsPage = () => {
   const { isHydrated, isAuthenticated, isInitializing } = useAuth();
   const searchParams = useSearchParams();
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodKey>("this_month");
-  const [filters, setFilters] = useState<{ startDate?: string; endDate?: string; assignedToId?: string }>({});
+  const [filters, setFilters] = useState<{ startDate?: string; endDate?: string; assignedToId?: string }>(
+    () => getPeriodFilters("this_month")
+  );
   const { data, isLoading: loading, isPending, error, refetch, isFetching } = useReports(filters);
   const { CurrencyIcon, formatCurrency } = useCurrency();
 
@@ -133,26 +163,22 @@ const ReportsPage = () => {
     try {
       const headers = ["Team Member", "Deals Closed", "Revenue Value", "Conversion Rate"];
       const rows = data.performance.map((p) => [
-        `"${p.name}"`,
-        p.dealsClosed,
-        p.revenueValue,
-        `"${p.conversionRate}"`
+        escapeCsvValue(p.name),
+        escapeCsvValue(p.dealsClosed),
+        escapeCsvValue(p.revenueValue),
+        escapeCsvValue(p.conversionRate),
       ]);
-      
+
       const csvContent = [
-        headers.join(","),
-        ...rows.map((r) => r.join(","))
+        headers.map((h) => escapeCsvValue(h)).join(","),
+        ...rows.map((r) => r.join(",")),
       ].join("\n");
 
       const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.setAttribute("href", url);
-      link.setAttribute("download", `CRM_Reports_${new Date().toISOString().split('T')[0]}.csv`);
-      link.style.visibility = "hidden";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      triggerBlobDownload(
+        blob,
+        `CRM_Reports_${new Date().toISOString().split("T")[0]}.csv`,
+      );
 
       toast.success("Export Successful", {
         description: "Reports data has been downloaded as a CSV.",

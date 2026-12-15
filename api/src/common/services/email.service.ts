@@ -282,4 +282,38 @@ export class EmailService {
       return { success: false, error: err?.message || 'SMTP delivery failure' };
     }
   }
+
+  /**
+   * General transactional email helper (used for employee invitations, etc.).
+   */
+  async sendMail(payload: {
+    to: string;
+    subject: string;
+    html: string;
+  }): Promise<{ success: boolean; messageId?: string; error?: string }> {
+    const { to, subject, html } = payload;
+    if (!to || typeof to !== 'string' || !to.includes('@')) {
+      return { success: false, error: 'Invalid recipient email' };
+    }
+
+    if (!this.transporter) {
+      this.logger.warn('SMTP transporter not configured; skipping email send.');
+      return { success: false, error: 'SMTP not configured' };
+    }
+
+    try {
+      const info = await this.transporter.sendMail({
+        from:
+          process.env.SMTP_FROM ||
+          '"ClixPro CRM" <no-reply@clixprocrm.com>',
+        to,
+        subject,
+        html,
+      });
+      return { success: true, messageId: info?.messageId };
+    } catch (err: any) {
+      this.logger.warn(`Failed to deliver email to ${to}: ${err?.message || err}`);
+      return { success: false, error: err?.message || 'SMTP delivery failure' };
+    }
+  }
 }

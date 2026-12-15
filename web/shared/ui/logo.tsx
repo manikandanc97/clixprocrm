@@ -28,11 +28,11 @@ const sizeConfig: Record<LogoSize, { px: number; width: string; text: string; ga
 };
 
 const THEME_LOGO_MAP: Record<string, string> = {
-  emerald: "/brand/clixpro-logo-emerald.png",
-  blue: "/brand/clixpro-logo-blue.png",
-  violet: "/brand/clixpro-logo-violet.png",
-  amber: "/brand/clixpro-logo-amber.png",
-  rose: "/brand/clixpro-logo-rose.png",
+  emerald: "/brand/clixpro-logo-emerald.webp",
+  blue: "/brand/clixpro-logo-blue.webp",
+  violet: "/brand/clixpro-logo-violet.webp",
+  amber: "/brand/clixpro-logo-amber.webp",
+  rose: "/brand/clixpro-logo-rose.webp",
 };
 
 const AUTH_ROUTES = [
@@ -71,7 +71,7 @@ export function ClixProIcon({
     : (storeAccent || "emerald");
 
   const targetSize = pixelSize || sizeConfig[size]?.px || 30;
-  const logoSrc = THEME_LOGO_MAP[activeAccent] || "/brand/clixpro-logo.png";
+  const logoSrc = THEME_LOGO_MAP[activeAccent] || "/brand/clixpro-logo.webp";
 
   return (
     <div

@@ -1,5 +1,3 @@
-"use client";
-
 import Link from "next/link";
 import { FileQuestion } from "lucide-react";
 import { Button } from "@/shared/ui/button";

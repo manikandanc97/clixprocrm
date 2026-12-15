@@ -6,7 +6,7 @@ import { LucideIcon, HelpCircle } from "lucide-react";
 import { Switch } from "@/shared/ui/switch";
 import { Label } from "@/shared/ui/label";
 import { Badge } from "@/shared/ui/badge";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import {
   Tooltip,
   TooltipContent,

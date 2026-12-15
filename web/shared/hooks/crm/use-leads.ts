@@ -24,10 +24,13 @@ export function useLeads(
   params?: import("@/shared/lib/api/crm").LeadsQueryParams,
   options?: { enabled?: boolean }
 ) {
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
   const isEnabled = (options?.enabled !== undefined ? options.enabled : true) && isHydrated && isAuthenticated;
   return useQuery({
-    queryKey: params && Object.keys(params).length > 0 ? ["leads", params] : ["leads"],
+    queryKey:
+      params && Object.keys(params).length > 0
+        ? ["leads", user?.tenantId ?? "anon", user?.id ?? "anon", params]
+        : ["leads", user?.tenantId ?? "anon", user?.id ?? "anon"],
     queryFn: () => fetchLeadsData(params),
     enabled: isEnabled,
     staleTime: 3 * 60 * 1000,

@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpException,
   HttpStatus,
@@ -23,10 +24,11 @@ import { AuthService, invalidateGetMeCache } from './auth.service';
 import { SessionsService } from './sessions.service';
 import {
   SupabaseAuthGuard,
-  invalidateSessionCache,
-  invalidateTokenUserCache,
+  invalidateSessionCacheAsync,
+  invalidateTokenUserCacheAsync,
 } from './supabase.guard';
-import { TenantGuard, invalidateUserTenantCache } from './tenant.guard';
+import { TenantGuard, invalidateUserTenantCacheAsync } from './tenant.guard';
+import { invalidateGetMeCacheAsync } from './auth-profile-cache.util';
 
 @Controller('auth')
 export class AuthController {
@@ -150,8 +152,20 @@ export class AuthController {
     return { success: true, data: result };
   }
 
+  private assertPasswordEndpointsAllowed() {
+    if (
+      process.env.ENFORCE_GOOGLE_ONLY_AUTH === 'true' ||
+      process.env.NODE_ENV !== 'test'
+    ) {
+      throw new ForbiddenException(
+        'Password-based authentication is disabled. Please sign in with Google.',
+      );
+    }
+  }
+
   @Post('login')
-  async loginRateLimit(@Req() req: any, @Body() body: any) {
+  async loginRateLimit(@Req() req: any, @Body() body: any): Promise<any> {
+    this.assertPasswordEndpointsAllowed();
     const ip = getClientIp(req);
     const email = (body?.email || '').trim().toLowerCase();
     const identifier = `auth:login:${ip}:${email || 'unknown'}`;
@@ -177,7 +191,8 @@ export class AuthController {
   }
 
   @Post('register')
-  async registerRateLimit(@Req() req: any, @Body() body: any) {
+  async registerRateLimit(@Req() req: any, @Body() _body?: any): Promise<any> {
+    this.assertPasswordEndpointsAllowed();
     const ip = getClientIp(req);
     const identifier = `auth:register:${ip}`;
 
@@ -202,7 +217,8 @@ export class AuthController {
   }
 
   @Post('forgot-password')
-  async forgotPasswordRateLimit(@Req() req: any, @Body() body: any) {
+  async forgotPasswordRateLimit(@Req() req: any, @Body() body: any): Promise<any> {
+    this.assertPasswordEndpointsAllowed();
     const ip = getClientIp(req);
     const email = (body?.email || '').trim().toLowerCase();
     const identifier = `auth:forgot-password:${ip}:${email || 'unknown'}`;
@@ -231,7 +247,8 @@ export class AuthController {
   }
 
   @Post('reset-password')
-  async resetPasswordRateLimit(@Req() req: any, @Body() body: any) {
+  async resetPasswordRateLimit(@Req() req: any, @Body() _body?: any): Promise<any> {
+    this.assertPasswordEndpointsAllowed();
     const ip = getClientIp(req);
     const identifier = `auth:reset-password:${ip}`;
 
@@ -263,7 +280,8 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Post('change-password')
-  async changePassword(@Req() req: any) {
+  async changePassword(@Req() req: any): Promise<any> {
+    this.assertPasswordEndpointsAllowed();
     const userId = req.user?.id || req.user?.sub;
     const ip = getClientIp(req);
     const userAgent = req.headers['user-agent'];
@@ -306,7 +324,8 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Post('password-reset-completed')
-  async passwordResetCompleted(@Req() req: any) {
+  async passwordResetCompleted(@Req() req: any): Promise<any> {
+    this.assertPasswordEndpointsAllowed();
     const userId = req.user?.id || req.user?.sub;
     const ip = getClientIp(req);
     const userAgent = req.headers['user-agent'];
@@ -335,12 +354,14 @@ export class AuthController {
     const userAgent = req?.headers ? req.headers['user-agent'] : undefined;
 
     if (userId) {
-      invalidateTokenUserCache(userId);
-      invalidateUserTenantCache(userId);
-      invalidateGetMeCache(userId);
+      await Promise.all([
+        invalidateTokenUserCacheAsync(userId),
+        invalidateUserTenantCacheAsync(userId),
+        invalidateGetMeCacheAsync(userId),
+      ]);
     }
     if (currentSessionId && userId && this.sessionsService) {
-      invalidateSessionCache(currentSessionId, userId);
+      await invalidateSessionCacheAsync(currentSessionId, userId);
       await this.sessionsService
         .revokeSessionBySessionId(
           userId,
@@ -429,6 +450,53 @@ export class AuthController {
       { ip: typeof ip === 'string' ? ip : undefined, userAgent },
     );
     return { success: true, data: result, message: 'Onboarding successful' };
+  }
+
+  @UseGuards(SupabaseAuthGuard)
+  @Get('invitations/pending')
+  async getPendingInvitations(@Req() req: any) {
+    const email = req.user?.email;
+    const invitations =
+      await this.authService.getPendingInvitationsForEmail(email);
+    return { success: true, data: { invitations } };
+  }
+
+  @UseGuards(SupabaseAuthGuard)
+  @Get('invitations/preview')
+  async previewInvitation(@Req() req: any, @Query('token') token: string) {
+    const invitation = await this.authService.previewInvitationByToken(
+      token,
+      req.user?.email,
+    );
+    return { success: true, data: { invitation } };
+  }
+
+  @UseGuards(SupabaseAuthGuard)
+  @Post('invitations/accept')
+  async acceptInvitation(@Req() req: any, @Body() body: any) {
+    const userId = req.user.id || req.user.sub;
+    const email = req.user.email;
+    const name =
+      req.user.user_metadata?.name ||
+      req.user.user_metadata?.full_name ||
+      email?.split('@')[0];
+    const ip = getClientIp(req);
+    const userAgent = req.headers['user-agent'];
+
+    const result = await this.authService.acceptInvitation({
+      userId,
+      email,
+      name,
+      token: body?.token,
+      invitationId: body?.invitationId,
+      ip: typeof ip === 'string' ? ip : undefined,
+      userAgent,
+    });
+    return {
+      success: true,
+      data: result,
+      message: 'Invitation accepted successfully',
+    };
   }
 
   @UseGuards(SupabaseAuthGuard, TenantGuard, AalGuard)

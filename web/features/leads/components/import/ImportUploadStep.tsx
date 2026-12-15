@@ -64,8 +64,14 @@ export function ImportUploadStep({
           if (droppedFiles && droppedFiles.length > 0) {
             const file = droppedFiles[0];
             const ext = file.name.split(".").pop()?.toLowerCase();
-            if (ext !== "csv" && ext !== "xlsx" && ext !== "xls") {
-              toast.error("Please drop a valid CSV or Excel file (.csv, .xlsx, .xls)");
+            if (ext === "xls") {
+              toast.error(
+                "Legacy .xls format is not supported. Please save the file as .xlsx or .csv and try again.",
+              );
+              return;
+            }
+            if (ext !== "csv" && ext !== "xlsx") {
+              toast.error("Please drop a valid .csv or .xlsx file");
               return;
             }
             if (onFileSelect) {
@@ -84,7 +90,7 @@ export function ImportUploadStep({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
+          accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           className="hidden"
           onChange={onFileUpload}
         />
@@ -119,9 +125,8 @@ export function ImportUploadStep({
           {isDragging ? "Drop your file here" : "Drag and drop your spreadsheet here"}
         </h3>
         <p className="text-xs text-muted-foreground mb-4 max-w-md">
-          Supports <span className="font-semibold text-foreground">.CSV</span>,{" "}
-          <span className="font-semibold text-foreground">.XLSX</span>, and{" "}
-          <span className="font-semibold text-foreground">.XLS</span> files up to 20MB
+          Supports <span className="font-semibold text-foreground">.CSV</span> and{" "}
+          <span className="font-semibold text-foreground">.XLSX</span> files up to 20MB
         </p>
 
         {/* Action Buttons with Animated Icons */}

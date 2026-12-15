@@ -1,23 +1,39 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Google OAuth Callback Route', () => {
-  test('Callback route serves error state and close button on auth error without navigating to dashboard', async ({ page }) => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('redirects cancelled OAuth error back to /login with clear message and working retry', async ({ page }) => {
     await page.goto('/api/auth/callback?error=access_denied&error_description=User+cancelled');
-    
-    await expect(page).toHaveTitle(/ClixProCRM Authentication/);
-    await expect(page.getByRole('heading', { name: /Authentication Failed/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Close Window/i })).toBeVisible();
-    // Ensure URL remains on the callback route and never redirects to dashboard
-    expect(page.url()).toContain('/api/auth/callback');
+
+    await page.waitForURL(/\/login/);
+    expect(page.url()).toContain('/login');
+    await expect(page.getByText(/cancelled/i).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /continue with google/i })).toBeEnabled();
   });
 
-  test('Callback route handles direct navigation with no code gracefully', async ({ page }) => {
+  test('redirects direct navigation with no code back to /login with clear error', async ({ page }) => {
     await page.goto('/api/auth/callback');
 
-    await expect(page).toHaveTitle(/ClixProCRM Authentication/);
-    await expect(page.getByRole('heading', { name: /Authentication Failed/i })).toBeVisible();
-    await expect(page.getByText(/No authentication code received/i)).toBeVisible();
-    await expect(page.getByRole('button', { name: /Close Window/i })).toBeVisible();
-    expect(page.url()).toContain('/api/auth/callback');
+    await page.waitForURL(/\/login/);
+    expect(page.url()).toContain('/login');
+    await expect(page.getByText(/no authentication code/i).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /continue with google/i })).toBeEnabled();
+  });
+
+  test('redirects invalid/expired authorization code back to /login without authenticating', async ({ page }) => {
+    await page.goto('/api/auth/callback?code=invalid-expired-test-code');
+
+    await page.waitForURL(/\/login/);
+    expect(page.url()).toContain('/login');
+    await expect(page.getByRole('button', { name: /continue with google/i })).toBeEnabled();
+  });
+
+  test('prevents open-redirect attacks via next parameter', async ({ page }) => {
+    await page.goto('/api/auth/callback?error=access_denied&next=https://evil.example.com');
+
+    await page.waitForURL(/\/login/);
+    expect(page.url()).not.toContain('evil.example.com');
+    expect(page.url()).toContain('/login');
   });
 });

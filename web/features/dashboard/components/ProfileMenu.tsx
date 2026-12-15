@@ -2,7 +2,19 @@
 
 import { useState } from "react";
 import { 
-  Check, 
+  Check,
+  User,
+  Bell,
+  Laptop,
+  Settings,
+  ArrowLeftRight,
+  Building2,
+  CreditCard,
+  ShieldCheck,
+  Palette,
+  Type,
+  Search,
+  LogOut,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -38,7 +50,7 @@ import { toValidHex7 } from "@/shared/lib/utils/color-utils";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/features/auth/components/auth-provider";
 import { getRoleBadge } from "@/shared/lib/auth/rbac";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { cn } from "@/shared/lib/utils";
 
 type ProfileMenuProps = {
@@ -166,15 +178,15 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
           </div>
           <DropdownMenuGroup>
             <DropdownMenuItem onClick={() => router.push("/settings?section=profile")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-              <AppIcon name="user" size={16} className="text-muted-foreground transition-colors" />
+              <AppIcon icon={User} name="user" size={16} className="text-muted-foreground transition-colors" />
               <span>My Profile</span>
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => router.push("/settings?section=notifications")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-              <AppIcon name="notifications" size={16} className="text-muted-foreground transition-colors" />
+              <AppIcon icon={Bell} name="notifications" size={16} className="text-muted-foreground transition-colors" />
               <span>Notifications</span>
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => router.push("/settings?section=sessions")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-              <AppIcon name="sessions" size={16} className="text-muted-foreground transition-colors" />
+              <AppIcon icon={Laptop} name="sessions" size={16} className="text-muted-foreground transition-colors" />
               <span>Login & Sessions</span>
             </DropdownMenuItem>
           </DropdownMenuGroup>
@@ -191,27 +203,27 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
             {isSuperAdminPath ? (
               <>
                 <DropdownMenuItem onClick={() => router.push("/super-admin/settings")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-                  <AppIcon name="settings" size={16} className="text-primary transition-colors" />
+                  <AppIcon icon={Settings} name="settings" size={16} className="text-primary transition-colors" />
                   <span>Platform Settings</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => router.push("/dashboard")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-                  <AppIcon name="arrowLeftRight" size={16} className="text-primary transition-colors" />
+                  <AppIcon icon={ArrowLeftRight} name="arrowLeftRight" size={16} className="text-primary transition-colors" />
                   <span>Switch to Tenant CRM</span>
                 </DropdownMenuItem>
               </>
             ) : (
               <>
                 <DropdownMenuItem onClick={() => router.push("/settings?section=general")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-                  <AppIcon name="companies" size={16} className="text-muted-foreground transition-colors" />
+                  <AppIcon icon={Building2} name="companies" size={16} className="text-muted-foreground transition-colors" />
                   <span>Workspace Settings</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => router.push("/upgrade")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-                  <AppIcon name="plans" size={16} className="text-primary transition-colors" />
+                  <AppIcon icon={CreditCard} name="plans" size={16} className="text-primary transition-colors" />
                   <span>Subscription & Billing</span>
                 </DropdownMenuItem>
                 {(user?.role?.toUpperCase() === "SUPER_ADMIN" || user?.role?.toUpperCase() === "SUPERADMIN") && (
                   <DropdownMenuItem onClick={() => router.push("/super-admin")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-                    <AppIcon name="security" size={16} className="text-primary transition-colors" />
+                    <AppIcon icon={ShieldCheck} name="security" size={16} className="text-primary transition-colors" />
                     <span>Super Admin Portal</span>
                   </DropdownMenuItem>
                 )}
@@ -231,7 +243,7 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
             {/* Accent Color Submenu */}
             <DropdownMenuSub>
               <DropdownMenuSubTrigger className="py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-                <AppIcon name="palette" size={16} className="text-muted-foreground transition-colors" />
+                <AppIcon icon={Palette} name="palette" size={16} className="text-muted-foreground transition-colors" />
                 <span>Accent Color</span>
               </DropdownMenuSubTrigger>
               <DropdownMenuPortal>
@@ -287,7 +299,7 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
             {/* Typography Submenu (Google Fonts with Search) */}
             <DropdownMenuSub>
               <DropdownMenuSubTrigger className="py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
-                <AppIcon name="typography" size={16} className="text-muted-foreground transition-colors" />
+                <AppIcon icon={Type} name="typography" size={16} className="text-muted-foreground transition-colors" />
                 <span>Typography</span>
               </DropdownMenuSubTrigger>
               <DropdownMenuPortal>
@@ -297,6 +309,7 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
                     <div className="relative flex items-center group">
                       <div className="absolute left-2.5 z-10 flex items-center justify-center pointer-events-none">
                         <AppIcon 
+                          icon={Search}
                           name="search" 
                           size={13} 
                           className={cn(
@@ -376,7 +389,7 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
             variant="destructive" 
             className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5 text-destructive hover:bg-destructive/10 hover:text-destructive group"
           >
-            <AppIcon name="logout" size={16} className="text-destructive transition-colors" />
+            <AppIcon icon={LogOut} name="logout" size={16} className="text-destructive transition-colors" />
             <span className="font-medium text-[13px] transition-colors">Sign out</span>
           </DropdownMenuItem>
         </DropdownMenuContent>

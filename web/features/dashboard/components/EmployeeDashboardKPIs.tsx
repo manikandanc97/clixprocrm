@@ -8,7 +8,8 @@ import {
   Handshake,
 } from "lucide-react";
 import { useEmployeeDashboard } from "@/shared/hooks/use-employee-dashboard";
-import { CRMMetricCard, CRMMetricsGrid } from "@/shared/components/crm";
+import { CRMMetricCard } from "@/shared/components/crm/CRMMetricCard";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
 import { Skeleton } from "@/shared/ui/skeleton";
 
 /**

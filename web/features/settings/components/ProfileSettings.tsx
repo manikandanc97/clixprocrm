@@ -27,12 +27,12 @@ import {
   DialogTitle,
 } from "@/shared/ui/dialog";
 import { useAuth } from "@/features/auth/components/auth-provider";
-import { CRMCard } from "@/shared/components/crm";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
 import { useMutation } from "@tanstack/react-query";
 import { updateProfile, uploadUserAvatar } from "@/shared/lib/api/auth";
 import { ImageCropperModal } from "@/shared/components/ImageCropperModal";
 import { DeleteAccountModal } from "./DeleteAccountModal";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { toast } from "sonner";
 import { getApiErrorMessage } from "@/shared/lib/api/error";
 import { useImageCropper } from "@/shared/hooks/use-image-cropper";

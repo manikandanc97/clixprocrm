@@ -53,7 +53,7 @@ import {
   Contact,
   type LucideIcon,
 } from "lucide-react";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 
 export const ICON_REGISTRY: Record<string, LucideIcon> = {
   LayoutDashboard,

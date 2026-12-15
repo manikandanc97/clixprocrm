@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
-import { CRMPageContainer, CRMMetricsGrid, CRMPageHeader } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
 import {
   MetricCardSkeleton,
   ToolbarSkeleton,

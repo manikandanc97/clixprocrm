@@ -1,5 +1,3 @@
-"use client";
-
 import { cn } from "@/shared/lib/utils";
 import { crmLayout } from "@/shared/lib/design-system";
 

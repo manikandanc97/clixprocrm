@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Clock, Bell, Trash2, ArrowRight, Sparkles, ShieldAlert } from "lucide-react";
+import { Check, Clock, Bell, Trash2, ArrowRight, Sparkles, ShieldAlert, UserPlus, Handshake, CheckCheck, Receipt, CalendarDays } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,7 +16,7 @@ import {
   useMarkAllNotificationsRead,
   useDeleteNotification,
 } from "@/shared/hooks/use-dashboard";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { EmptyState } from "@/shared/components/EmptyState";
 import { Badge } from "@/shared/ui/badge";
@@ -125,13 +125,13 @@ export default function NotificationPanel() {
 
   const getIcon = (type: string) => {
     const t = type?.toLowerCase() || "";
-    if (t.includes("lead")) return <AppIcon name="userPlus" size={16} className="text-success" />;
-    if (t.includes("deal")) return <AppIcon name="deals" size={16} className="text-blue-500" />;
-    if (t.includes("task")) return <AppIcon name="tasks" size={16} className="text-amber-500" />;
-    if (t.includes("invoice") || t.includes("quote")) return <AppIcon name="invoices" size={16} className="text-violet-500" />;
+    if (t.includes("lead")) return <AppIcon icon={UserPlus} name="userPlus" size={16} className="text-success" />;
+    if (t.includes("deal")) return <AppIcon icon={Handshake} name="deals" size={16} className="text-blue-500" />;
+    if (t.includes("task")) return <AppIcon icon={CheckCheck} name="tasks" size={16} className="text-amber-500" />;
+    if (t.includes("invoice") || t.includes("quote")) return <AppIcon icon={Receipt} name="invoices" size={16} className="text-violet-500" />;
     if (t.includes("ai")) return <AppIcon name="ai" icon={Sparkles} size={16} className="text-purple-500" />;
     if (t.includes("security")) return <AppIcon name="security" icon={ShieldAlert} size={16} className="text-rose-500" />;
-    if (t.includes("meeting") || t.includes("calendar")) return <AppIcon name="calendar" size={16} className="text-teal-500" />;
+    if (t.includes("meeting") || t.includes("calendar")) return <AppIcon icon={CalendarDays} name="calendar" size={16} className="text-teal-500" />;
     return <AppIcon name="notifications" icon={Bell} size={16} className="text-primary" />;
   };
 
@@ -143,6 +143,7 @@ export default function NotificationPanel() {
           aria-label="Notifications"
         >
           <AppIcon 
+            icon={Bell}
             name="notifications" 
             size={17} 
             className="transition-transform duration-300 group-hover:rotate-[14deg] group-hover:scale-110" 

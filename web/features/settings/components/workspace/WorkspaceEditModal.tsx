@@ -28,7 +28,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/shared/ui/dialog";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { toValidHex7 } from "@/shared/lib/utils/color-utils";
 
 interface WorkspaceEditModalProps {

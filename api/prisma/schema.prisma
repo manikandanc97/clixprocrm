@@ -122,6 +122,7 @@ model User {
   assignedSupportTickets SupportTicket[]        @relation("TicketAssignedTo")
   supportTicketMessages  SupportTicketMessage[] @relation("TicketMessageSender")
   emailAccounts          EmailAccount[]
+  sentInvitations        Invitation[]           @relation("InvitationInvitedBy")
 }
 
 model TenantUser {
@@ -132,9 +133,12 @@ model TenantUser {
   departmentId       String?
   reportingManagerId String?
   branchId           String?
+  designation        String?
+  dataScope          DataScope?
   isOrgOwner         Boolean      @default(false)
   status             UserStatus   @default(ACTIVE)
   joinedAt           DateTime     @default(now())
+  releasedAt         DateTime?
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
   department         Department?  @relation(fields: [departmentId], references: [id])
@@ -452,19 +456,30 @@ model PlatformSecurityState {
 }
 
 model Invitation {
-  id        String   @id @default(uuid())
-  tenantId  String
-  email     String
-  roleId    String
-  token     String   @unique
-  expiresAt DateTime
-  status    String   @default("PENDING")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id           String      @id @default(uuid())
+  tenantId     String
+  email        String
+  name         String?
+  roleId       String
+  departmentId String?
+  designation  String?
+  dataScope    DataScope   @default(OWN)
+  invitedById  String?
+  token        String      @unique
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  revokedAt    DateTime?
+  status       String      @default("PENDING")
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  invitedBy    User?       @relation("InvitationInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  role         Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  tenant       Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, email])
+  @@index([email, status])
+  @@index([tenantId, status])
 }
 
 model Role {
@@ -493,6 +508,7 @@ model Department {
   description String?
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
+  invitations Invitation[]
   tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   users       TenantUser[]
 

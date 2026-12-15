@@ -12,12 +12,16 @@ import { useAuth } from "@/features/auth/components/auth-provider";
  * Used by EmployeeDashboardKPIs for the EMPLOYEE role dashboard.
  */
 export function useEmployeeDashboard() {
-  const { isAuthenticated, isHydrated } = useAuth();
+  const { isAuthenticated, isHydrated, user } = useAuth();
   return useQuery({
-    queryKey: ["employeeDashboard"],
+    queryKey: ["employeeDashboard", user?.tenantId ?? "anon", user?.id ?? "anon"],
     queryFn: fetchEmployeeDashboardData,
     enabled: isHydrated && isAuthenticated,
-    refetchInterval: 60 * 1000, // refresh every minute
+    refetchInterval: () =>
+      typeof document !== "undefined" && document.visibilityState === "hidden"
+        ? false
+        : 60 * 1000,
+    refetchIntervalInBackground: false,
     staleTime: 30 * 1000,
     retry: 1,
     refetchOnWindowFocus: false,

@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { invalidateSessionCache } from './supabase.guard';
+import { invalidateSessionCacheAsync } from './supabase.guard';
 
 export interface FormattedUserSession {
   id: string;
@@ -117,8 +117,8 @@ export class SessionsService {
       data: { revokedAt: new Date() },
     });
 
-    // Invalidate guard memory cache for this session
-    invalidateSessionCache(session.sessionId, userId);
+    // Invalidate guard memory & distributed cache for this session
+    await invalidateSessionCacheAsync(session.sessionId, userId);
 
     const isCurrent = Boolean(
       currentSessionId && session.sessionId === currentSessionId,
@@ -213,10 +213,10 @@ export class SessionsService {
       },
     });
 
-    // Invalidate each revoked session in guard cache
-    for (const s of otherSessions) {
-      invalidateSessionCache(s.sessionId);
-    }
+    // Invalidate each revoked session in guard & distributed cache
+    await Promise.all(
+      otherSessions.map((s) => invalidateSessionCacheAsync(s.sessionId)),
+    );
 
     try {
       await this.prisma.auditLog.create({

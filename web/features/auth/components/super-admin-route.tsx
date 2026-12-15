@@ -11,10 +11,10 @@ type SuperAdminRouteProps = {
 
 export default function SuperAdminRoute({ children }: SuperAdminRouteProps) {
   const router = useRouter();
-  const { isAuthenticated, isInitializing, user } = useAuth();
+  const { isAuthenticated, isInitializing, initError, user } = useAuth();
 
   useEffect(() => {
-    if (isInitializing) return;
+    if (isInitializing || initError) return;
 
     if (!isAuthenticated) {
       router.replace("/login");
@@ -30,9 +30,9 @@ export default function SuperAdminRoute({ children }: SuperAdminRouteProps) {
       // Non-super-admin user attempting to access /super-admin
       router.replace("/dashboard");
     }
-  }, [isAuthenticated, isInitializing, router, user]);
+  }, [initError, isAuthenticated, isInitializing, router, user]);
 
-  if (isInitializing || (isAuthenticated && !user) || !isAuthenticated) {
+  if (isInitializing || initError || (isAuthenticated && !user) || !isAuthenticated) {
     return <AuthLoadingScreen />;
   }
 

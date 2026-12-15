@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
+import dynamic from "next/dynamic";
+import { Skeleton } from "@/shared/ui/skeleton";
 import {
   Activity,
   ShieldCheck,
@@ -45,14 +47,30 @@ import {
   DEFAULT_HEALTH_ROWS,
 } from "./components/types";
 import { SecOpsHealthTab } from "./components/SecOpsHealthTab";
-import { SecOpsAlertsTab } from "./components/SecOpsAlertsTab";
-import { SecOpsIncidentsTab } from "./components/SecOpsIncidentsTab";
-import { SecOpsEmergencyTab } from "./components/SecOpsEmergencyTab";
-import {
-  AlertDetailsModal,
-  IncidentWorkflowModal,
-  EmergencyControlsModal,
-} from "./components/SecOpsModals";
+
+const SecOpsTabFallback = () => <Skeleton className="h-[320px] w-full rounded-xl" />;
+
+const SecOpsAlertsTab = dynamic(
+  () => import("./components/SecOpsAlertsTab").then((m) => m.SecOpsAlertsTab),
+  { loading: () => <SecOpsTabFallback /> }
+);
+const SecOpsIncidentsTab = dynamic(
+  () => import("./components/SecOpsIncidentsTab").then((m) => m.SecOpsIncidentsTab),
+  { loading: () => <SecOpsTabFallback /> }
+);
+const SecOpsEmergencyTab = dynamic(
+  () => import("./components/SecOpsEmergencyTab").then((m) => m.SecOpsEmergencyTab),
+  { loading: () => <SecOpsTabFallback /> }
+);
+const AlertDetailsModal = dynamic(
+  () => import("./components/SecOpsModals").then((m) => m.AlertDetailsModal)
+);
+const IncidentWorkflowModal = dynamic(
+  () => import("./components/SecOpsModals").then((m) => m.IncidentWorkflowModal)
+);
+const EmergencyControlsModal = dynamic(
+  () => import("./components/SecOpsModals").then((m) => m.EmergencyControlsModal)
+);
 
 export default function SecurityOperationsPage() {
   const [summary, setSummary] = useState<SecOpsSummaryReport | null>(null);
@@ -534,12 +552,14 @@ export default function SecurityOperationsPage() {
       )}
 
       {/* 9. Emergency Controls Modal */}
-      <EmergencyControlsModal
-        emergencyModal={emergencyModal}
-        setEmergencyModal={setEmergencyModal}
-        executingEmergency={executingEmergency}
-        handleExecuteEmergency={handleExecuteEmergency}
-      />
+      {emergencyModal && (
+        <EmergencyControlsModal
+          emergencyModal={emergencyModal}
+          setEmergencyModal={setEmergencyModal}
+          executingEmergency={executingEmergency}
+          handleExecuteEmergency={handleExecuteEmergency}
+        />
+      )}
     </CRMPageContainer>
   );
 }

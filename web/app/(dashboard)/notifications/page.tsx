@@ -16,7 +16,8 @@ import {
   Volume2,
   RefreshCw,
 } from "lucide-react";
-import { CRMPageContainer, CRMCard } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Badge } from "@/shared/ui/badge";

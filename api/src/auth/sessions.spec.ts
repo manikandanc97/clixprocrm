@@ -47,7 +47,17 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
     const header = Buffer.from(
       JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
     ).toString('base64');
-    const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64');
+    const iss = process.env.SUPABASE_URL
+      ? `${process.env.SUPABASE_URL.replace(/\/+$/, '')}/auth/v1`
+      : undefined;
+    const enrichedPayload = {
+      ...(iss ? { iss, aud: 'authenticated' } : {}),
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      ...payloadObj,
+    };
+    const payload = Buffer.from(JSON.stringify(enrichedPayload)).toString(
+      'base64',
+    );
     const signature = 'test_signature_bytes_123';
     return `${header}.${payload}.${signature}`;
   }

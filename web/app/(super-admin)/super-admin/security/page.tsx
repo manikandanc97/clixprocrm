@@ -45,7 +45,7 @@ import {
   CRMDataTable,
   CRMDataTableColumn,
 } from "@/shared/components/crm/CRMDataTable";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 
 export default function SecurityCenterPage() {
   const [status, setStatus] = useState<SecurityCenterStatus | null>(null);

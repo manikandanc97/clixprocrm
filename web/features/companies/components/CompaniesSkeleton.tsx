@@ -1,6 +1,6 @@
 import React from "react";
 import { Building2, Plus, Settings } from "lucide-react";
-import { PageLoadingState } from "@/shared/components/crm";
+import { PageLoadingState } from "@/shared/components/crm/PageFeedbackStates";
 
 export function CompaniesSkeleton() {
   return (

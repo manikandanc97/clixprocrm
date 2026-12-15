@@ -6,7 +6,7 @@ import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { cn } from "@/shared/lib/utils";
 import { DashboardWidgetSkeleton, ChartSkeleton } from "@/shared/components/skeletons";
-import { CRMCard } from "@/shared/components/crm";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
 import { CardHeader, CardContent } from "@/shared/ui/card";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { useAuth } from "@/features/auth/components/auth-provider";

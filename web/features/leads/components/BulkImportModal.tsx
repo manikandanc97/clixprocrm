@@ -60,7 +60,15 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   const [currentFailed, setCurrentFailed] = useState(0);
 
   const cancelRef = useRef(false);
+  const parseAbortRef = useRef<AbortController | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+
+  React.useEffect(() => {
+    return () => {
+      parseAbortRef.current?.abort();
+      parseAbortRef.current = null;
+    };
+  }, []);
 
   const resetState = () => {
     setStep(1);
@@ -84,6 +92,8 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   };
 
   const handleClose = () => {
+    parseAbortRef.current?.abort();
+    parseAbortRef.current = null;
     onOpenChange(false);
     setTimeout(resetState, 300);
   };
@@ -92,8 +102,14 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
     if (!uploadedFile) return;
 
     const ext = uploadedFile.name.split(".").pop()?.toLowerCase();
-    if (ext !== "csv" && ext !== "xlsx" && ext !== "xls") {
-      toast.error("Unsupported file type. Please upload a CSV or Excel file (.csv, .xlsx, .xls).");
+    if (ext === "xls") {
+      toast.error(
+        "Legacy .xls format is not supported. Please save the file as .xlsx or .csv and try again.",
+      );
+      return;
+    }
+    if (ext !== "csv" && ext !== "xlsx") {
+      toast.error("Unsupported file type. Please upload a .csv or .xlsx file.");
       return;
     }
 
@@ -102,8 +118,15 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
       return;
     }
 
+    parseAbortRef.current?.abort();
+    const controller = new AbortController();
+    parseAbortRef.current = controller;
+
     try {
-      const data = await parseFile(uploadedFile);
+      const data = await parseFile(uploadedFile, {
+        signal: controller.signal,
+        timeoutMs: 30_000,
+      });
       if (data.length === 0) {
         toast.error("The file is empty.");
         return;
@@ -142,8 +165,9 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
       setStep(2);
       setShowAdvancedMapping(false);
     } catch (error) {
-      toast.error("Failed to parse the file.");
-      console.error(error);
+      const message =
+        error instanceof Error ? error.message : "Failed to parse the file.";
+      toast.error(message);
     }
   };
 

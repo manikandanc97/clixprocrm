@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import dynamic from "next/dynamic";
 import { Sparkles, UserPlus, Upload, Plus } from "lucide-react";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { Button } from "@/shared/ui/button";
 import { useAuth } from "@/features/auth/components/auth-provider";
 import { useQueryClient } from "@tanstack/react-query";

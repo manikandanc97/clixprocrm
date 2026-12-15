@@ -7,7 +7,8 @@ import { Button } from '@/shared/ui/button';
 import { Label } from '@/shared/ui/label';
 import { Input } from '@/shared/ui/input';
 import { Switch } from '@/shared/ui/switch';
-import { CRMPageContainer, CRMPageHeader } from '@/shared/components/crm';
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
 import { compareFormValues } from '@/shared/hooks/use-dirty-form';
 import { toast } from 'sonner';
 

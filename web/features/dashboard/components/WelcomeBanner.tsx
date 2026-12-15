@@ -13,7 +13,7 @@ import Link from "next/link";
 import { PERMISSIONS } from "@/shared/lib/auth/rbac/permissions";
 import { useDashboardData } from "@/shared/hooks/use-dashboard";
 import { Skeleton } from "@/shared/ui/skeleton";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { cn } from "@/shared/lib/utils";
 
 export default function WelcomeBanner() {

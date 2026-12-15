@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import {
   TrendingUp,
   Building2,
@@ -35,24 +36,22 @@ import {
   PopoverTrigger,
 } from "@/shared/ui/popover";
 import { toast } from "sonner";
-import {
-  CRMPageContainer,
-  CRMPageHeader,
-  CRMMetricsGrid,
-  CRMMetricCard,
-} from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
+import { CRMMetricCard } from "@/shared/components/crm/CRMMetricCard";
 import { useCurrency } from "@/shared/hooks/use-currency";
 import { cn } from "@/shared/lib/utils";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip as RechartsTooltip,
-} from "recharts";
 import { ChartContainer } from "@/shared/components/charts/ChartContainer";
+import { Skeleton } from "@/shared/ui/skeleton";
+
+const PlatformGrowthBarChart = dynamic(
+  () => import("./components/PlatformGrowthBarChart").then((m) => m.PlatformGrowthBarChart),
+  {
+    ssr: false,
+    loading: () => <Skeleton className="w-full h-full rounded-xl" />,
+  }
+);
 
 type DateRangeOption = "30d" | "3m" | "6m" | "12m" | "custom";
 
@@ -355,68 +354,7 @@ export default function SuperAdminAnalyticsPage() {
               skeletonType="bar"
               className="w-full h-full min-w-0"
             >
-              <ResponsiveContainer 
-                width="100%" 
-                height="100%"
-              >
-                <BarChart
-                  data={growthTrends}
-                  margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
-                  barGap={6}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                    stroke="var(--border)"
-                    opacity={0.4}
-                  />
-                  <XAxis
-                    dataKey="month"
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fill: "var(--muted-foreground)", fontSize: 11, fontWeight: 500 }}
-                  />
-                  <YAxis
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
-                    allowDecimals={false}
-                  />
-                  <RechartsTooltip
-                    cursor={{ fill: "var(--muted)", opacity: 0.15 }}
-                    content={({ active, payload, label }) => {
-                      if (!active || !payload || payload.length === 0) return null;
-                      return (
-                        <div className="rounded-xl bg-popover border border-border/80 shadow-lg p-3 text-xs space-y-1.5">
-                          <p className="font-bold text-foreground">{label}</p>
-                          <div className="flex items-center justify-between gap-4 text-emerald-600 dark:text-emerald-400">
-                            <span className="font-medium">New Workspaces:</span>
-                            <span className="font-bold">{payload[0]?.value}</span>
-                          </div>
-                          <div className="flex items-center justify-between gap-4 text-indigo-600 dark:text-indigo-400">
-                            <span className="font-medium">Total Active:</span>
-                            <span className="font-bold">{payload[1]?.value}</span>
-                          </div>
-                        </div>
-                      );
-                    }}
-                  />
-                  <Bar
-                    dataKey="newWorkspaces"
-                    name="New Workspaces"
-                    fill="#10b981"
-                    radius={[6, 6, 0, 0]}
-                    maxBarSize={32}
-                  />
-                  <Bar
-                    dataKey="activeWorkspaces"
-                    name="Total Active Workspaces"
-                    fill="#6366f1"
-                    radius={[6, 6, 0, 0]}
-                    maxBarSize={32}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+              <PlatformGrowthBarChart data={growthTrends} />
             </ChartContainer>
           </div>
         </div>

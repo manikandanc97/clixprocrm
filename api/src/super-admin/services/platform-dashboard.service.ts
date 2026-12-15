@@ -7,21 +7,9 @@ export class PlatformDashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getPlatformOverview() {
-    const tStart = performance.now();
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const sevenDaysInFuture = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-
-    const timeOp = async <T>(
-      name: string,
-      fn: () => Promise<T>,
-    ): Promise<T> => {
-      const start = performance.now();
-      const result = await fn();
-      const end = performance.now();
-      console.log(`[PERF] dashboard.${name}: ${end - start}ms`);
-      return result;
-    };
 
     const [
       countsRows,

@@ -1,5 +1,3 @@
-"use client";
-
 import React from "react";
 import { Zap, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 

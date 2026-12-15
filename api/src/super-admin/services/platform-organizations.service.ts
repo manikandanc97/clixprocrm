@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { invalidateTenantAuthCacheAsync } from '../../auth/tenant.guard';
 import { SYSTEM_ROLE_PERMISSIONS } from '../../common/role-permissions.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -274,6 +275,8 @@ export class PlatformOrganizationsService {
       where: { id },
       data: { status },
     });
+
+    await invalidateTenantAuthCacheAsync(id);
 
     await this.prisma.auditLog.create({
       data: {

@@ -3,9 +3,11 @@
 import * as React from "react"
 import { Dialog as DialogPrimitive, VisuallyHidden } from "radix-ui"
 
+import { X } from "lucide-react"
+
 import { cn } from "@/shared/lib/utils"
 import { Button } from "@/shared/ui/button"
-import { AppIcon } from "@/shared/components/icons/icon-registry"
+import { AppIcon } from "@/shared/components/icons/app-icon"
 
 function Dialog({
   ...props
@@ -78,7 +80,7 @@ function DialogContent({
               className="absolute top-2 right-2"
               size="icon-sm"
             >
-              <AppIcon name="close" size={16} />
+              <AppIcon icon={X} name="close" size={16} />
               <span className="sr-only">Close</span>
             </Button>
           </DialogPrimitive.Close>
@@ -120,7 +122,7 @@ function DialogFooter({
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
           <Button variant="outline">
-            <AppIcon name="close" size={15} className="mr-1.5" />
+            <AppIcon icon={X} name="close" size={15} className="mr-1.5" />
             Close
           </Button>
         </DialogPrimitive.Close>

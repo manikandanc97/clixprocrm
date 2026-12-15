@@ -8,8 +8,9 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as crypto from 'crypto';
 import { sanitizeAuditDetails } from '../common/utils/audit-sanitizer.util';
 import { PrismaService } from '../prisma/prisma.service';
-import { invalidateGetMeCache } from './auth.service';
-import { invalidateTokenUserCache } from './supabase.guard';
+import { invalidateGetMeCacheAsync } from './auth-profile-cache.util';
+import { invalidateTokenUserCacheAsync } from './supabase.guard';
+import { invalidateTenantAuthCacheAsync } from './tenant.guard';
 
 function hashRecoveryCode(code: string): string {
   const normalized = code.trim().replace(/[-\s]/g, '').toUpperCase();
@@ -276,8 +277,10 @@ export class MfaService {
     });
 
     // Invalidate caches
-    invalidateTokenUserCache(userId);
-    invalidateGetMeCache(userId);
+    await Promise.all([
+      invalidateTokenUserCacheAsync(userId),
+      invalidateGetMeCacheAsync(userId),
+    ]);
 
     return {
       success: true,
@@ -349,8 +352,10 @@ export class MfaService {
     });
 
     if (event === 'MFA_ENROLLED' || event === 'MFA_VERIFIED') {
-      invalidateTokenUserCache(userId);
-      invalidateGetMeCache(userId);
+      await Promise.all([
+        invalidateTokenUserCacheAsync(userId),
+        invalidateGetMeCacheAsync(userId),
+      ]);
     }
 
     return { success: true };
@@ -388,7 +393,10 @@ export class MfaService {
       },
     });
 
-    invalidateGetMeCache();
+    await Promise.all([
+      invalidateGetMeCacheAsync(),
+      invalidateTenantAuthCacheAsync(tenantId),
+    ]);
 
     return {
       success: true,

@@ -1,6 +1,6 @@
 import React from "react";
 import { Users, UserPlus, Settings, Upload } from "lucide-react";
-import { PageLoadingState } from "@/shared/components/crm";
+import { PageLoadingState } from "@/shared/components/crm/PageFeedbackStates";
 
 export function ContactsSkeleton() {
   return (

@@ -20,7 +20,7 @@ import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
 import { SubscriptionEntitlementService } from '../../common/plans/subscription-entitlement.service';
 
-export class CalculateQuoteDto {
+class CalculateQuoteDto {
   @IsString()
   @IsNotEmpty()
   planId: string;
@@ -35,7 +35,7 @@ export class CalculateQuoteDto {
   billingCycle?: 'monthly' | 'annual';
 }
 
-export class CreateCheckoutOrderDto {
+class CreateCheckoutOrderDto {
   @IsString()
   @IsNotEmpty()
   planId: string;
@@ -50,7 +50,7 @@ export class CreateCheckoutOrderDto {
   billingCycle?: 'monthly' | 'annual';
 }
 
-export class VerifyPaymentDto {
+class VerifyPaymentDto {
   @IsString()
   @IsNotEmpty()
   orderId: string;
@@ -77,13 +77,13 @@ export class VerifyPaymentDto {
   seats?: number;
 }
 
-export class SwitchCycleDto {
+class SwitchCycleDto {
   @IsString()
   @IsNotEmpty()
   billingCycle: 'monthly' | 'annual';
 }
 
-export class ChangePlanDto {
+class ChangePlanDto {
   @IsString()
   @IsNotEmpty()
   planId: string;
@@ -98,7 +98,7 @@ export class ChangePlanDto {
   billingCycle?: 'monthly' | 'annual';
 }
 
-export class EnterpriseInquiryDto {
+class EnterpriseInquiryDto {
   @IsOptional()
   @IsString()
   message?: string;

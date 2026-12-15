@@ -6,7 +6,7 @@ import { PieChart as PieChartIcon } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/shared/ui/card";
 import { LeadSourceType } from "@/shared/types/report";
 import { ChartContainer } from "@/shared/components/charts/ChartContainer";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/shared/ui/tooltip";
 import { CHART_PALETTE, getChartColor } from "@/shared/lib/chart-tokens";
 

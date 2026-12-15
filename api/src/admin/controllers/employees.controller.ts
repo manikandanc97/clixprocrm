@@ -53,10 +53,53 @@ export class EmployeesController {
     };
   }
 
+  @Get('invitations')
+  @Roles('ADMIN', 'MANAGER')
+  async getInvitations(@Req() req: any) {
+    const invitations = await this.employeesService.getInvitations(req.tenantId);
+    return { success: true, data: { invitations } };
+  }
+
+  @Post('invitations/:id/revoke')
+  @Roles('ADMIN')
+  async revokeInvitation(@Req() req: any, @Param('id') id: string) {
+    const actorUserId = req.user?.id || req.user?.sub;
+    const data = await this.employeesService.revokeInvitation(
+      req.tenantId,
+      id,
+      actorUserId,
+    );
+    return { success: true, data, message: 'Invitation revoked' };
+  }
+
+  @Post('invitations/:id/resend')
+  @Roles('ADMIN')
+  async resendInvitation(@Req() req: any, @Param('id') id: string) {
+    const actorUserId = req.user?.id || req.user?.sub;
+    const data = await this.employeesService.resendInvitation(
+      req.tenantId,
+      id,
+      actorUserId,
+    );
+    return { success: true, data, message: 'Invitation resent' };
+  }
+
+  @Post(':id/release')
+  @Roles('ADMIN')
+  async releaseMembership(@Req() req: any, @Param('id') id: string) {
+    const actorUserId = req.user?.id || req.user?.sub;
+    const data = await this.employeesService.releaseMembership(
+      req.tenantId,
+      id,
+      actorUserId,
+    );
+    return { success: true, data, message: 'Employee membership released' };
+  }
+
   @Post()
   @Roles('ADMIN', 'MANAGER')
   async inviteEmployee(@Req() req: any, @Body() body: any) {
-    const { email, role, name, password } = body;
+    const { email, role, name, departmentId, designation, dataScope } = body;
 
     if (!email || !role || !name) {
       throw new HttpException(
@@ -65,30 +108,52 @@ export class EmployeesController {
       );
     }
 
-    if (role === 'ADMIN' && req.userRole !== 'ADMIN') {
+    const actorRoleName = (req.userRole?.name || '').toUpperCase().trim();
+    const isOwnerOrAdmin =
+      req.isOrgOwner === true ||
+      actorRoleName === 'ADMIN' ||
+      actorRoleName === 'COMPANY OWNER' ||
+      actorRoleName === 'COMPANY_OWNER';
+
+    const requestedUpper = String(role).toUpperCase().trim();
+    if (
+      (requestedUpper === 'ADMIN' ||
+        requestedUpper === 'COMPANY OWNER' ||
+        requestedUpper === 'COMPANY_OWNER') &&
+      !isOwnerOrAdmin
+    ) {
       throw new HttpException(
-        { success: false, message: 'Only ADMIN can assign the ADMIN role' },
+        {
+          success: false,
+          message: 'Only Company Owner or Admin can assign Admin/Owner roles',
+        },
         HttpStatus.FORBIDDEN,
       );
     }
 
     try {
+      const actorUserId = req.user?.id || req.user?.sub;
       const data = await this.employeesService.inviteEmployee(
         req.tenantId,
         email,
         role,
         name,
-        password,
+        {
+          departmentId,
+          designation,
+          dataScope,
+          actorUserId,
+        },
       );
       return {
         success: true,
         data,
-        message: 'Employee created successfully.',
+        message: 'Invitation sent successfully.',
       };
     } catch (error: any) {
       throw new HttpException(
         { success: false, message: error.message },
-        HttpStatus.BAD_REQUEST,
+        error?.getStatus?.() || HttpStatus.BAD_REQUEST,
       );
     }
   }

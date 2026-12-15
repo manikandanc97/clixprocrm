@@ -3,9 +3,11 @@
 import * as React from "react"
 import { Dialog as SheetPrimitive, VisuallyHidden } from "radix-ui"
 
+import { X } from "lucide-react"
+
 import { cn } from "@/shared/lib/utils"
 import { Button } from "@/shared/ui/button"
-import { AppIcon } from "@/shared/components/icons/icon-registry"
+import { AppIcon } from "@/shared/components/icons/app-icon"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -78,7 +80,7 @@ function SheetContent({
               className="absolute top-3 right-3"
               size="icon-sm"
             >
-              <AppIcon name="close" size={16} />
+              <AppIcon icon={X} name="close" size={16} />
               <span className="sr-only">Close</span>
             </Button>
           </SheetPrimitive.Close>

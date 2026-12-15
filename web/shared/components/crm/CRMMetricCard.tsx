@@ -4,7 +4,7 @@ import React from "react";
 import { LucideIcon, Minus, ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { Skeleton } from "@/shared/ui/skeleton";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 /**
  * Architectural Rule — Metric Card Usage:
  * CRMMetricCard and CRMMetricsGrid are NOT global CRM page requirements.

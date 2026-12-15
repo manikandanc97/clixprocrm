@@ -4,7 +4,7 @@
  * Stats aggregation is in role-stats.service.ts.
  */
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import { invalidateUserTenantCache } from '../../auth/tenant.guard';
+import { invalidateTenantAuthCacheAsync } from '../../auth/tenant.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 
 import { Optional } from '@nestjs/common';
@@ -205,8 +205,8 @@ export class RolesService {
         },
       });
 
-      invalidateUserTenantCache();
-      this.authCache?.invalidateTenant(tenantId);
+      await invalidateTenantAuthCacheAsync(tenantId);
+      await this.authCache?.invalidateTenantAsync(tenantId);
 
       return newRole;
     });
@@ -342,9 +342,9 @@ export class RolesService {
         }
       }
 
-      // Invalidate user tenant cache for all affected users
-      invalidateUserTenantCache();
-      this.authCache?.invalidateTenant(tenantId);
+      // Invalidate user tenant & auth cache for all affected users in tenant
+      await invalidateTenantAuthCacheAsync(tenantId);
+      await this.authCache?.invalidateTenantAsync(tenantId);
 
       // Audit logs
       if (isStatusChanging) {
@@ -429,8 +429,8 @@ export class RolesService {
         data: { isActive },
       });
 
-      invalidateUserTenantCache();
-      this.authCache?.invalidateTenant(tenantId);
+      await invalidateTenantAuthCacheAsync(tenantId);
+      await this.authCache?.invalidateTenantAsync(tenantId);
 
       await tx.auditLog.create({
         data: {
@@ -555,7 +555,8 @@ export class RolesService {
         });
 
         // Invalidate cache for reassigned users
-        invalidateUserTenantCache();
+        await invalidateTenantAuthCacheAsync(tenantId);
+        await this.authCache?.invalidateTenantAsync(tenantId);
 
         await tx.auditLog.create({
           data: {
@@ -607,7 +608,8 @@ export class RolesService {
         where: { id: roleId },
       });
 
-      invalidateUserTenantCache();
+      await invalidateTenantAuthCacheAsync(tenantId);
+      await this.authCache?.invalidateTenantAsync(tenantId);
 
       await tx.auditLog.create({
         data: {

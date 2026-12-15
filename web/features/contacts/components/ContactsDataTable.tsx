@@ -34,7 +34,7 @@ interface ContactsDataTableProps {
   onAddContact: () => void;
 }
 
-export const ContactsDataTable: React.FC<ContactsDataTableProps> = ({
+function ContactsDataTableInner({
   contacts,
   selectedContactIds,
   onToggleSelectAll,
@@ -50,9 +50,10 @@ export const ContactsDataTable: React.FC<ContactsDataTableProps> = ({
   onEditContact,
   onDeleteContact,
   hasActiveFilters,
-}) => {
+}: ContactsDataTableProps) {
+  const selectedIdSet = useMemo(() => new Set(selectedContactIds), [selectedContactIds]);
   const isAllSelected =
-    contacts.length > 0 && contacts.every((c) => selectedContactIds.includes(c.id));
+    contacts.length > 0 && contacts.every((c) => selectedIdSet.has(c.id));
 
   const columns = useMemo<CRMDataTableColumn<ContactItem>[]>(() => {
     return [
@@ -68,7 +69,7 @@ export const ContactsDataTable: React.FC<ContactsDataTableProps> = ({
           </div>
         ),
         cell: (contact) => {
-          const isSelected = selectedContactIds.includes(contact.id);
+          const isSelected = selectedIdSet.has(contact.id);
           return (
             <div
               className="flex items-center justify-center"
@@ -292,7 +293,7 @@ export const ContactsDataTable: React.FC<ContactsDataTableProps> = ({
     ];
   }, [
     isAllSelected,
-    selectedContactIds,
+    selectedIdSet,
     onToggleSelectAll,
     onToggleSelect,
     sortConfig,
@@ -322,9 +323,12 @@ export const ContactsDataTable: React.FC<ContactsDataTableProps> = ({
       rowClassName={(contact) =>
         cn(
           "transition-colors",
-          selectedContactIds.includes(contact.id) && "bg-primary/[0.04]"
+          selectedIdSet.has(contact.id) && "bg-primary/[0.04]"
         )
       }
     />
   );
-};
+}
+
+export const ContactsDataTable = React.memo(ContactsDataTableInner);
+ContactsDataTable.displayName = "ContactsDataTable";

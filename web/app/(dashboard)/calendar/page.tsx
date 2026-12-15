@@ -8,7 +8,7 @@ import { CalendarSidebar } from "@/features/calendar/components/CalendarSidebar"
 import { CalendarGrid } from "@/features/calendar/components/CalendarGrid";
 import { CalendarFilterBar, CalendarFilters } from "@/features/calendar/components/CalendarFilterBar";
 import { EventModal } from "@/features/calendar/components/EventModal";
-import { CRMPageContainer } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
 import { toast } from "sonner";
 import { CalendarSkeleton } from "@/features/calendar/components/CalendarSkeleton";
 

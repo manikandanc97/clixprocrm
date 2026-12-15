@@ -69,10 +69,11 @@ export class AuthorizationGuard implements CanActivate {
 
     // 2. Check Permission requirement
     if (permRequirement) {
-      // Build record context if route params have id
-      const recordContext = request.params?.id
-        ? { id: request.params.id, tenantId }
-        : undefined;
+      // Build record context if route params have id and service-level record check is not deferred
+      const recordContext =
+        request.params?.id && !permRequirement.skipRecordCheck
+          ? { id: request.params.id, tenantId }
+          : undefined;
 
       const isAllowed = await this.authService.can(
         userContext,

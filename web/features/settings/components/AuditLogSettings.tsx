@@ -17,8 +17,9 @@ import {
   Clock,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
-import { CRMPagination, CRMTableCard } from "@/shared/components/crm";
+import { AppIcon } from "@/shared/components/icons/app-icon";
+import { CRMPagination } from "@/shared/components/crm/CRMPagination";
+import { CRMTableCard } from "@/shared/components/crm/CRMTableCard";
 import { Input } from "@/shared/ui/input";
 import { Badge } from "@/shared/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";

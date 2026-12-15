@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/features/auth/components/auth-provider";
 import ProfileMenu from "./ProfileMenu";
 import NotificationPanel from "./NotificationPanel";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { Menu } from "lucide-react";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/shared/ui/sheet";
 import { SidebarContent } from "./sidebar";
 import { Button } from "@/shared/ui/button";
@@ -53,7 +54,7 @@ export default function Topbar() {
           <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="md:hidden shrink-0 w-9 h-9 rounded-lg hover:bg-sidebar-accent/60 text-sidebar-foreground/70 cursor-pointer">
-                <AppIcon name="menu" size={18} />
+                <AppIcon icon={Menu} name="menu" size={18} />
                 <span className="sr-only">Toggle menu</span>
               </Button>
             </SheetTrigger>

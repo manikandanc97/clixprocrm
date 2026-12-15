@@ -15,7 +15,7 @@ import { RevenueChartPointType } from "@/shared/types/report";
 import { ChartContainer } from "@/shared/components/charts/ChartContainer";
 import { useCurrency } from "@/shared/hooks/use-currency";
 
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 
 interface RevenueChartProps {
   data: RevenueChartPointType[];

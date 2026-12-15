@@ -19,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/ui/select";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { Edit, Loader2 } from "lucide-react";
 import { TicketItem, CATEGORIES, PRIORITY_CONFIG } from "./ticket-history.types";
 

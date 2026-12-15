@@ -67,15 +67,30 @@ export async function updateSession(request: NextRequest) {
     isPublicAuthRoute ||
     isPublicApiRoute ||
     request.nextUrl.pathname.startsWith('/onboarding') ||
+    request.nextUrl.pathname.startsWith('/invite') ||
     request.nextUrl.pathname.startsWith('/account-deleted')
+
+  // Safety net: if an OAuth authorization code or error lands on `/` or `/login`
+  // (for example, if Supabase fell back to Site URL), forward it to `/api/auth/callback`.
+  if (
+    !user &&
+    (request.nextUrl.searchParams.has('code') ||
+      (request.nextUrl.pathname === '/' &&
+        (request.nextUrl.searchParams.has('error') ||
+          request.nextUrl.searchParams.has('error_description')))) &&
+    (request.nextUrl.pathname === '/' || request.nextUrl.pathname === '/login')
+  ) {
+    const callbackUrl = request.nextUrl.clone()
+    callbackUrl.pathname = '/api/auth/callback'
+    return NextResponse.redirect(callbackUrl)
+  }
 
   // If already authenticated and trying to access login/register, redirect to dashboard
   if (user && isPublicAuthRoute) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/dashboard'
+    const url = new URL('/dashboard', request.url)
     const redirectResponse = NextResponse.redirect(url)
     supabaseResponse.cookies.getAll().forEach((cookie) => {
-      redirectResponse.cookies.set(cookie.name, cookie.value)
+      redirectResponse.cookies.set(cookie)
     })
     return redirectResponse
   }
@@ -85,11 +100,10 @@ export async function updateSession(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
     }
     // no user, redirect the unauthenticated user to the login page
-    const url = request.nextUrl.clone()
-    url.pathname = '/login'
+    const url = new URL('/login', request.url)
     const redirectResponse = NextResponse.redirect(url)
     supabaseResponse.cookies.getAll().forEach((cookie) => {
-      redirectResponse.cookies.set(cookie.name, cookie.value)
+      redirectResponse.cookies.set(cookie)
     })
     return redirectResponse
   }

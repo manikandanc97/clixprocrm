@@ -270,14 +270,13 @@ describe('TenantContext & Guard Security Specifications', () => {
 
     await tenantContextService.run({ isSuperAdmin: false }, async () => {
       const execCtx = createMockExecutionContext(req);
-      await tenantGuard.canActivate(execCtx);
-
-      // TenantGuard must NOT use the forged header; it falls back to verified membership or rejects
-      expect(tenantContextService.getTenantId()).toBe('tenant-legit');
-      expect(req['tenantId']).toBe('tenant-legit');
-      expect(tenantContextService.getTenantId()).not.toBe(
-        'tenant-victim-tampered',
+      await expect(tenantGuard.canActivate(execCtx)).rejects.toThrow(
+        ForbiddenException,
       );
+
+      // TenantGuard must reject forged x-tenant-id and never set tenant context
+      expect(tenantContextService.getTenantId()).toBeUndefined();
+      expect(req['tenantId']).toBeUndefined();
     });
   });
 

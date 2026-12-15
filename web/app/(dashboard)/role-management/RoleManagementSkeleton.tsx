@@ -1,5 +1,5 @@
 import React from "react";
-import { CRMMetricsGrid } from "@/shared/components/crm";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
 import {
   MetricCardSkeleton,
   ToolbarSkeleton,

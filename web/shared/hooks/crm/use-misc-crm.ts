@@ -9,9 +9,9 @@ import {
 } from "@/shared/lib/api/crm";
 
 export function useEmployees() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   return useQuery({
-    queryKey: ["employees"],
+    queryKey: ["employees", user?.tenantId ?? "anon"],
     queryFn: fetchEmployees,
     enabled: isAuthenticated,
     staleTime: 10 * 60 * 1000,
@@ -20,10 +20,10 @@ export function useEmployees() {
 }
 
 export function useReports(params?: Record<string, ReturnType<typeof JSON.parse>>) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   return useQuery({
-    queryKey: ["reports", params],
-    queryFn: () => fetchReportsData(params),
+    queryKey: ["reports", user?.tenantId ?? "anon", user?.id ?? "anon", params],
+    queryFn: ({ signal }) => fetchReportsData(params, { signal }),
     enabled: isAuthenticated,
     staleTime: 2 * 60 * 1000,  // Reports are heavy — cache for 2 min
     gcTime: 10 * 60 * 1000,

@@ -1,5 +1,3 @@
-"use client";
-
 import { cn } from "@/shared/lib/utils";
 import { crmSurface } from "@/shared/lib/design-system";
 import { ReactNode } from "react";

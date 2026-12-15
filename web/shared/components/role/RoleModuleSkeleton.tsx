@@ -1,7 +1,5 @@
-"use client";
-
 import React from "react";
-import { CRMPageContainer } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
 import { PageHeaderSkeleton } from "@/shared/components/skeletons";
 import { Skeleton } from "@/shared/ui/skeleton";
 

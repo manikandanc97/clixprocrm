@@ -49,15 +49,21 @@ function normalizeReportsData(data: ReportsDataType): ReportsDataType {
   };
 }
 
-export async function fetchReportsData(params?: Record<string, string | number | boolean>) {
-  const query = params
-    ? "?" +
-      new URLSearchParams(
-        Object.entries(params).map(([k, v]) => [k, String(v)])
-      ).toString()
-    : "";
+export async function fetchReportsData(
+  params?: Record<string, string | number | boolean>,
+  options?: { signal?: AbortSignal }
+) {
+  const entries = params
+    ? Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "")
+    : [];
+  const query =
+    entries.length > 0
+      ? "?" + new URLSearchParams(entries.map(([k, v]) => [k, String(v)])).toString()
+      : "";
   return normalizeReportsData(
-    await unwrapResponse<ReportsDataType>(client.get(`/crm/reports${query}`))
+    await unwrapResponse<ReportsDataType>(
+      client.get(`/crm/reports${query}`, options?.signal ? { signal: options.signal } : undefined)
+    )
   );
 }
 

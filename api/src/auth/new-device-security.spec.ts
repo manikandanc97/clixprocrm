@@ -46,7 +46,17 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
     const header = Buffer.from(
       JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
     ).toString('base64');
-    const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64');
+    const iss = process.env.SUPABASE_URL
+      ? `${process.env.SUPABASE_URL.replace(/\/+$/, '')}/auth/v1`
+      : undefined;
+    const enrichedPayload = {
+      ...(iss ? { iss, aud: 'authenticated' } : {}),
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      ...payloadObj,
+    };
+    const payload = Buffer.from(JSON.stringify(enrichedPayload)).toString(
+      'base64',
+    );
     const signature = 'test_signature_bytes_new_device';
     return `${header}.${payload}.${signature}`;
   }
@@ -146,6 +156,11 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
                 return false;
               return true;
             }) || null
+          );
+        }),
+        findMany: jest.fn(async ({ where }) => {
+          return mockSessions.filter(
+            (s) => !where?.userId || s.userId === where.userId,
           );
         }),
         create: jest.fn(async ({ data }) => {

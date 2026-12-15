@@ -40,10 +40,8 @@ import {
   DialogFooter,
 } from "@/shared/ui/dialog";
 import { toast } from "sonner";
-import {
-  CRMPageContainer,
-  CRMPageHeader,
-} from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMPageHeader } from "@/shared/components/crm/CRMPageHeader";
 import { compareFormValues } from "@/shared/hooks/use-dirty-form";
 import { Skeleton } from "@/shared/ui/skeleton";
 

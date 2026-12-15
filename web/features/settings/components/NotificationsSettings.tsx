@@ -19,10 +19,10 @@ import {
   Globe,
   Loader2,
 } from "lucide-react";
-import { CRMCard } from "@/shared/components/crm";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
 import { Button } from "@/shared/ui/button";
 import { Switch } from "@/shared/ui/switch";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { toast } from "sonner";
 import {
   useNotificationSettings,

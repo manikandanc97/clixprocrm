@@ -1,15 +1,22 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
   Optional,
   forwardRef,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
-import { SYSTEM_ROLE_PERMISSIONS } from '../common/role-permissions.constants';
+import {
+  ROLE_DISPLAY_NAMES,
+  SYSTEM_ROLE_PERMISSIONS,
+} from '../common/role-permissions.constants';
+import { SubscriptionEntitlementService } from '../common/plans/subscription-entitlement.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { invalidateUserTenantCacheAsync } from './tenant.guard';
 
 import { MediaQueueProducer } from '../queue/producers/media-queue.producer';
 import { BrandingService } from '../workspace/services/branding.service';
@@ -20,10 +27,12 @@ import {
 import {
   buildSuperAdminProfile,
   buildTenantUserProfile,
-  getCachedUserProfile,
+  getCachedUserProfileAsync,
   invalidateGetMeCache,
-  setCachedUserProfile,
+  invalidateGetMeCacheAsync,
+  setCachedUserProfileAsync,
 } from './auth-profile-cache.util';
+import { getUserAndTenantVersions } from './distributed-auth-cache.util';
 
 export { invalidateGetMeCache };
 
@@ -37,6 +46,8 @@ export class AuthService {
     @Optional()
     @Inject(forwardRef(() => MediaQueueProducer))
     private readonly mediaQueueProducer?: MediaQueueProducer,
+    @Optional()
+    private readonly entitlementService?: SubscriptionEntitlementService,
   ) {}
 
   async getMe(
@@ -45,17 +56,23 @@ export class AuthService {
     email?: string,
     userHint?: any,
   ) {
-    const cacheKey = `${userId}:${tenantId || ''}`;
-    const cached = getCachedUserProfile(cacheKey);
+    const cached = await getCachedUserProfileAsync(userId, tenantId);
     if (cached) {
       return cached;
     }
+
+    const preFetchVersions = await getUserAndTenantVersions(userId, tenantId);
 
     // 0. Fast-path: If userHint from SupabaseAuthGuard is already DB-verified Super Admin, build profile immediately (0ms)
     const hintCandidate = userHint?.dbUser || userHint;
     if (hintCandidate && hintCandidate.isSuperAdmin) {
       const result = buildSuperAdminProfile(hintCandidate);
-      setCachedUserProfile(cacheKey, result);
+      await setCachedUserProfileAsync(
+        userId,
+        tenantId,
+        result,
+        preFetchVersions,
+      );
       return result;
     }
 
@@ -76,7 +93,12 @@ export class AuthService {
 
     if (leanUser?.isSuperAdmin) {
       const result = buildSuperAdminProfile(leanUser);
-      setCachedUserProfile(cacheKey, result);
+      await setCachedUserProfileAsync(
+        userId,
+        tenantId,
+        result,
+        preFetchVersions,
+      );
       return result;
     }
 
@@ -93,9 +115,14 @@ export class AuthService {
       },
     });
 
-    if (!user && email) {
-      const emailUser = await this.prisma.user.findUnique({
-        where: { email },
+    const isVerifiedEmail =
+      Boolean(userHint?.email_confirmed_at) ||
+      userHint?.user_metadata?.email_verified !== false;
+
+    if (!user && email && isVerifiedEmail) {
+      const normalizedEmail = email.toLowerCase().trim();
+      const emailUser = await this.prisma.user.findFirst({
+        where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
         include: {
           memberships: {
             where: { status: 'ACTIVE' },
@@ -108,7 +135,7 @@ export class AuthService {
       });
 
       if (emailUser) {
-        // Link the existing user by updating their ID to match Supabase UUID
+        // Link the existing verified user by updating their ID to match Supabase UUID
         user = await this.prisma.user.update({
           where: { id: emailUser.id },
           data: { id: userId },
@@ -127,18 +154,68 @@ export class AuthService {
 
     // 1. Super Admin platform special case: does not depend on tenant memberships
     if (user && (user as any).isSuperAdmin) {
+      if (user.status !== 'ACTIVE') {
+        throw new ForbiddenException(
+          'Your platform administrator account is suspended.',
+        );
+      }
       const result = buildSuperAdminProfile(user);
-      setCachedUserProfile(cacheKey, result);
+      await setCachedUserProfileAsync(
+        userId,
+        tenantId,
+        result,
+        preFetchVersions,
+      );
       return result;
     }
 
+    if (user && user.status !== 'ACTIVE') {
+      throw new ForbiddenException(
+        'Your account has been suspended. Please contact your administrator.',
+      );
+    }
+
     if (!user || !user.memberships || user.memberships.length === 0) {
+      const normalizedEmail = email?.toLowerCase().trim();
+      if (normalizedEmail) {
+        const pendingInvites = await this.prisma.withTenantContext(
+          { isSuperAdmin: true },
+          async (tx) =>
+            tx.invitation.findMany({
+              where: {
+                email: { equals: normalizedEmail, mode: 'insensitive' },
+                status: 'PENDING',
+                revokedAt: null,
+                expiresAt: { gt: new Date() },
+              },
+              select: { id: true },
+            }),
+        );
+
+        if (pendingInvites.length > 0) {
+          throw new ForbiddenException({
+            statusCode: 403,
+            error: 'INVITATION_REQUIRED',
+            message: 'INVITATION_REQUIRED',
+            hasPendingInvitation: true,
+            invitationCount: pendingInvites.length,
+          });
+        }
+      }
       throw new ForbiddenException('NEEDS_ONBOARDING');
     }
 
+    if (tenantId) {
+      const requestedMembership = user.memberships.find(
+        (m: any) => m.tenantId === tenantId,
+      );
+      if (!requestedMembership) {
+        throw new ForbiddenException('Invalid or unauthorized tenant');
+      }
+    }
+
     const membership = tenantId
-      ? user.memberships.find((m: any) => m.tenantId === tenantId) ||
-        user.memberships[0]
+      ? user.memberships.find((m: any) => m.tenantId === tenantId)
       : user.memberships[0];
 
     if (!membership || !membership.role) {
@@ -153,7 +230,12 @@ export class AuthService {
     }
 
     const result = buildTenantUserProfile(user, membership);
-    setCachedUserProfile(cacheKey, result);
+    await setCachedUserProfileAsync(
+      userId,
+      tenantId,
+      result,
+      preFetchVersions,
+    );
     return result;
   }
 
@@ -267,32 +349,48 @@ export class AuthService {
     },
     reqInfo: { ip?: string; userAgent?: string },
   ) {
+    const normalizedEmail = data.email.toLowerCase().trim();
     const existingUser = await this.prisma.user.findUnique({
       where: { id: data.userId },
-      include: { memberships: true },
+      include: { memberships: { where: { status: 'ACTIVE' } } },
     });
+
+    if (existingUser?.isSuperAdmin) {
+      throw new ForbiddenException(
+        'Platform administrators cannot create normal company workspaces.',
+      );
+    }
 
     if (
       existingUser &&
       existingUser.memberships &&
       existingUser.memberships.length > 0
     ) {
-      throw new BadRequestException('User already completed onboarding');
+      throw new ConflictException(
+        'User already belongs to an active company workspace.',
+      );
     }
 
     // Attempt to link by email if user ID wasn't found
     if (!existingUser) {
-      const existingEmailUser = await this.prisma.user.findUnique({
-        where: { email: data.email },
-        include: { memberships: true },
+      const existingEmailUser = await this.prisma.user.findFirst({
+        where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+        include: { memberships: { where: { status: 'ACTIVE' } } },
       });
 
       if (existingEmailUser) {
+        if (existingEmailUser.isSuperAdmin) {
+          throw new ForbiddenException(
+            'Platform administrators cannot create normal company workspaces.',
+          );
+        }
         if (
           existingEmailUser.memberships &&
           existingEmailUser.memberships.length > 0
         ) {
-          throw new BadRequestException('User already completed onboarding');
+          throw new ConflictException(
+            'User already belongs to an active company workspace.',
+          );
         }
         // Update their ID to the new Supabase UUID so the transaction can safely use findUnique below
         await this.prisma.user.update({
@@ -300,6 +398,26 @@ export class AuthService {
           data: { id: data.userId },
         });
       }
+    }
+
+    // Prevent invited employees from accidentally creating a separate company instead of accepting their invite
+    const pendingInvite = await this.prisma.withTenantContext(
+      { isSuperAdmin: true },
+      async (tx) =>
+        tx.invitation.findFirst({
+          where: {
+            email: { equals: normalizedEmail, mode: 'insensitive' },
+            status: 'PENDING',
+            revokedAt: null,
+            expiresAt: { gt: new Date() },
+          },
+          select: { id: true, tenant: { select: { name: true } } },
+        }),
+    );
+    if (pendingInvite) {
+      throw new ForbiddenException(
+        `You have a pending invitation to join ${pendingInvite.tenant?.name || 'a company'}. Please accept or decline your invitation before creating a new company.`,
+      );
     }
 
     const platformConfig = await this.prisma.platformConfig
@@ -332,108 +450,486 @@ export class AuthService {
       slug = `${slug}-${crypto.randomBytes(3).toString('hex')}`;
     }
 
-    return this.prisma.withTenantContext(
-      { isSuperAdmin: true },
-      async (tx: any) => {
-        const tenant = await tx.tenant.create({
-          data: {
-            name: data.companyName,
-            slug,
-            plan: defaultPlan,
-            currency: defaultCurrency,
-            timezone: defaultTimezone,
-          },
-        });
-
-        // Handle optional logo upload during initial workspace creation
-        if (
-          data.logoFile &&
-          data.logoFile.buffer &&
-          data.logoFile.buffer.length > 0
-        ) {
-          try {
-            const { storageUrl, dominantColor } =
-              await this.brandingService.processAndUploadLogo(
-                tenant.id,
-                data.logoFile.buffer,
-                data.logoFile.filename,
-              );
-
-            await tx.tenant.update({
-              where: { id: tenant.id },
-              data: {
-                logo: storageUrl,
-                brandPrimaryColor: dominantColor,
-              },
-            });
-            tenant.logo = storageUrl;
-            tenant.brandPrimaryColor = dominantColor;
-          } catch (logoErr: any) {
-            this.logger.warn(
-              `Initial branding processing notice during register: ${logoErr?.message || logoErr}`,
-            );
-          }
-        }
-
-        // Seed default ADMIN system role with full canonical permissions.
-        const adminRole = await tx.role.create({
-          data: {
-            name: 'ADMIN',
-            tenantId: tenant.id,
-            isSystem: true,
-            priority: 100,
-          },
-        });
-
-        const moduleList = SYSTEM_ROLE_PERMISSIONS['ADMIN'] || [];
-        if (moduleList.length > 0) {
-          await tx.rolePermission.createMany({
-            data: moduleList.map((module: string) => ({
-              roleId: adminRole.id,
-              module,
-              hasAccess: true,
-            })),
-          });
-        }
-
-        let user = await tx.user.findUnique({ where: { id: data.userId } });
-        if (!user) {
-          user = await tx.user.create({
+    try {
+      const result = await this.prisma.withTenantContext(
+        { isSuperAdmin: true },
+        async (tx: any) => {
+          const tenant = await tx.tenant.create({
             data: {
-              id: data.userId,
-              name: data.name,
-              email: data.email,
+              name: data.companyName,
+              slug,
+              plan: defaultPlan,
+              currency: defaultCurrency,
+              timezone: defaultTimezone,
             },
           });
-        } else if (!user.name && data.name) {
-          user = await tx.user.update({
-            where: { id: user.id },
-            data: { name: data.name },
+
+          // Handle optional logo upload during initial workspace creation
+          if (
+            data.logoFile &&
+            data.logoFile.buffer &&
+            data.logoFile.buffer.length > 0
+          ) {
+            try {
+              const { storageUrl, dominantColor } =
+                await this.brandingService.processAndUploadLogo(
+                  tenant.id,
+                  data.logoFile.buffer,
+                  data.logoFile.filename,
+                );
+
+              await tx.tenant.update({
+                where: { id: tenant.id },
+                data: {
+                  logo: storageUrl,
+                  brandPrimaryColor: dominantColor,
+                },
+              });
+              tenant.logo = storageUrl;
+              tenant.brandPrimaryColor = dominantColor;
+            } catch (logoErr: any) {
+              this.logger.warn(
+                `Initial branding processing notice during register: ${logoErr?.message || logoErr}`,
+              );
+            }
+          }
+
+          // Seed canonical system roles (Company Owner + standard roles)
+          const roleDefinitions: Array<{
+            key: string;
+            name: string;
+            priority: number;
+            scope: 'ORGANIZATION' | 'TEAM' | 'OWN';
+          }> = [
+            { key: 'COMPANY_OWNER', name: ROLE_DISPLAY_NAMES.COMPANY_OWNER || 'Company Owner', priority: 100, scope: 'ORGANIZATION' },
+            { key: 'ADMIN', name: 'ADMIN', priority: 90, scope: 'ORGANIZATION' },
+            { key: 'MANAGER', name: 'MANAGER', priority: 70, scope: 'TEAM' },
+            { key: 'DEVELOPER', name: ROLE_DISPLAY_NAMES.DEVELOPER || 'Developer', priority: 50, scope: 'OWN' },
+            { key: 'UI_UX_DESIGNER', name: ROLE_DISPLAY_NAMES.UI_UX_DESIGNER || 'UI/UX Designer', priority: 50, scope: 'OWN' },
+            { key: 'DIGITAL_MARKETER', name: ROLE_DISPLAY_NAMES.DIGITAL_MARKETER || 'Digital Marketer', priority: 50, scope: 'TEAM' },
+            { key: 'SALES_EXECUTIVE', name: ROLE_DISPLAY_NAMES.SALES_EXECUTIVE || 'Sales Executive', priority: 50, scope: 'OWN' },
+            { key: 'ACCOUNTANT', name: ROLE_DISPLAY_NAMES.ACCOUNTANT || 'Accountant', priority: 50, scope: 'ORGANIZATION' },
+            { key: 'VIEWER', name: ROLE_DISPLAY_NAMES.VIEWER || 'Viewer', priority: 20, scope: 'ORGANIZATION' },
+            { key: 'EMPLOYEE', name: 'EMPLOYEE', priority: 10, scope: 'OWN' },
+          ];
+
+          let ownerRole: any = null;
+          for (const def of roleDefinitions) {
+            const createdRole = await tx.role.create({
+              data: {
+                name: def.name,
+                tenantId: tenant.id,
+                isSystem: true,
+                priority: def.priority,
+              },
+            });
+            if (def.key === 'COMPANY_OWNER') {
+              ownerRole = createdRole;
+            }
+            const moduleList = SYSTEM_ROLE_PERMISSIONS[def.key] || [];
+            if (moduleList.length > 0) {
+              await tx.rolePermission.createMany({
+                data: moduleList.map((module: string) => ({
+                  roleId: createdRole.id,
+                  module,
+                  scope: def.scope,
+                  hasAccess: true,
+                })),
+              });
+            }
+          }
+
+          let user = await tx.user.findUnique({ where: { id: data.userId } });
+          if (!user) {
+            user = await tx.user.create({
+              data: {
+                id: data.userId,
+                name: data.name,
+                email: normalizedEmail,
+              },
+            });
+          } else if (!user.name && data.name) {
+            user = await tx.user.update({
+              where: { id: user.id },
+              data: { name: data.name },
+            });
+          }
+
+          await tx.tenantUser.create({
+            data: {
+              tenantId: tenant.id,
+              userId: user.id,
+              roleId: ownerRole.id,
+              isOrgOwner: true,
+              status: 'ACTIVE',
+              dataScope: 'ORGANIZATION',
+            },
           });
-        }
 
-        await tx.tenantUser.create({
-          data: {
-            tenantId: tenant.id,
-            userId: user.id,
-            roleId: adminRole.id,
-          },
-        });
+          await tx.auditLog.create({
+            data: {
+              userId: user.id,
+              tenantId: tenant.id,
+              action: 'REGISTER_SUCCESS',
+              module: 'Authentication',
+              details: {
+                companyName: tenant.name,
+                assignedRole: ownerRole.name,
+                isOrgOwner: true,
+              },
+              ipAddress: reqInfo.ip || null,
+              userAgent: reqInfo.userAgent || null,
+            },
+          });
 
-        await tx.auditLog.create({
-          data: {
-            userId: user.id,
-            tenantId: tenant.id,
-            action: 'REGISTER_SUCCESS',
-            module: 'Authentication',
-            ipAddress: reqInfo.ip || null,
-            userAgent: reqInfo.userAgent || null,
-          },
-        });
+          return { user, tenant };
+        },
+      );
 
-        return { user, tenant };
-      },
-    );
+      await invalidateGetMeCacheAsync(data.userId);
+      await invalidateUserTenantCacheAsync(data.userId);
+      return result;
+    } catch (error: any) {
+      if (
+        error?.code === 'P2002' ||
+        String(error?.message || '').includes('unique_active_tenant_user_per_user')
+      ) {
+        throw new ConflictException(
+          'User already belongs to an active company workspace.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async getPendingInvitationsForEmail(email: string) {
+    const normalizedEmail = (email || '').toLowerCase().trim();
+    if (!normalizedEmail) return [];
+
+    return this.prisma.withTenantContext({ isSuperAdmin: true }, async (tx) => {
+      const invitations = await tx.invitation.findMany({
+        where: {
+          email: { equals: normalizedEmail, mode: 'insensitive' },
+          status: 'PENDING',
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        include: {
+          tenant: { select: { id: true, name: true, logo: true, status: true } },
+          role: { select: { id: true, name: true } },
+          department: { select: { id: true, name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      return invitations.map((inv: any) => ({
+        id: inv.id,
+        email: inv.email,
+        name: inv.name,
+        designation: inv.designation,
+        dataScope: inv.dataScope,
+        expiresAt: inv.expiresAt,
+        createdAt: inv.createdAt,
+        companyName: inv.tenant?.name,
+        companyLogo: inv.tenant?.logo,
+        roleName: inv.role?.name,
+        departmentName: inv.department?.name || null,
+      }));
+    });
+  }
+
+  async previewInvitationByToken(rawToken: string, authenticatedEmail?: string) {
+    const trimmed = (rawToken || '').trim();
+    if (!trimmed) {
+      throw new BadRequestException('Invitation token is required');
+    }
+    const tokenHash = crypto.createHash('sha256').update(trimmed).digest('hex');
+
+    return this.prisma.withTenantContext({ isSuperAdmin: true }, async (tx) => {
+      const invitation = await tx.invitation.findUnique({
+        where: { token: tokenHash },
+        include: {
+          tenant: { select: { id: true, name: true, logo: true, status: true } },
+          role: { select: { id: true, name: true } },
+          department: { select: { id: true, name: true } },
+        },
+      });
+
+      if (!invitation) {
+        throw new NotFoundException('Invitation not found or invalid');
+      }
+      if (invitation.status === 'REVOKED' || invitation.revokedAt) {
+        throw new ForbiddenException('This invitation has been revoked.');
+      }
+      if (invitation.status === 'ACCEPTED' || invitation.acceptedAt) {
+        throw new ConflictException('This invitation has already been used.');
+      }
+      if (invitation.expiresAt <= new Date() || invitation.status === 'EXPIRED') {
+        throw new ForbiddenException('This invitation has expired.');
+      }
+
+      const normalizedAuth = authenticatedEmail?.toLowerCase().trim();
+      const emailMatches = normalizedAuth
+        ? normalizedAuth === invitation.email.toLowerCase().trim()
+        : false;
+
+      return {
+        id: invitation.id,
+        email: invitation.email,
+        name: invitation.name,
+        designation: invitation.designation,
+        dataScope: invitation.dataScope,
+        expiresAt: invitation.expiresAt,
+        companyName: invitation.tenant?.name,
+        companyLogo: invitation.tenant?.logo,
+        roleName: invitation.role?.name,
+        departmentName: invitation.department?.name || null,
+        emailMatches,
+      };
+    });
+  }
+
+  async acceptInvitation(params: {
+    userId: string;
+    email: string;
+    name?: string;
+    token?: string;
+    invitationId?: string;
+    ip?: string;
+    userAgent?: string;
+  }) {
+    const normalizedEmail = (params.email || '').toLowerCase().trim();
+    if (!normalizedEmail) {
+      throw new BadRequestException('Verified Google email is required');
+    }
+
+    if (!params.token && !params.invitationId) {
+      throw new BadRequestException(
+        'Invitation token or invitationId is required',
+      );
+    }
+
+    const tokenHash = params.token
+      ? crypto.createHash('sha256').update(params.token.trim()).digest('hex')
+      : null;
+
+    try {
+      const result = await this.prisma.withTenantContext(
+        { isSuperAdmin: true },
+        async (tx: any) => {
+          const invitation = tokenHash
+            ? await tx.invitation.findUnique({
+                where: { token: tokenHash },
+                include: { tenant: true, role: true },
+              })
+            : await tx.invitation.findUnique({
+                where: { id: params.invitationId },
+                include: { tenant: true, role: true },
+              });
+
+          if (!invitation) {
+            throw new NotFoundException('Invitation not found or invalid');
+          }
+          if (invitation.status === 'REVOKED' || invitation.revokedAt) {
+            throw new ForbiddenException('This invitation has been revoked.');
+          }
+          if (invitation.status === 'ACCEPTED' || invitation.acceptedAt) {
+            throw new ConflictException(
+              'This invitation has already been accepted.',
+            );
+          }
+          if (
+            invitation.expiresAt <= new Date() ||
+            invitation.status === 'EXPIRED'
+          ) {
+            throw new ForbiddenException('This invitation has expired.');
+          }
+
+          if (invitation.email.toLowerCase().trim() !== normalizedEmail) {
+            throw new ForbiddenException(
+              `This invitation was issued for ${invitation.email}. Please sign in with that Google account.`,
+            );
+          }
+
+          if (invitation.tenant?.status === 'SUSPENDED') {
+            throw new ForbiddenException(
+              'The inviting organization is currently suspended.',
+            );
+          }
+
+          // Check Super Admin separation & existing active company membership
+          const existingUser = await tx.user.findUnique({
+            where: { id: params.userId },
+            include: { memberships: { where: { status: 'ACTIVE' } } },
+          });
+
+          if (existingUser?.isSuperAdmin) {
+            throw new ForbiddenException(
+              'Platform administrators cannot join company workspaces as employees.',
+            );
+          }
+
+          if (existingUser && existingUser.status !== 'ACTIVE') {
+            throw new ForbiddenException(
+              'Your account is suspended and cannot accept invitations.',
+            );
+          }
+
+          if (existingUser?.memberships && existingUser.memberships.length > 0) {
+            const activeMembership = existingUser.memberships[0];
+            if (activeMembership.tenantId === invitation.tenantId) {
+              throw new ConflictException(
+                'You are already an active member of this company.',
+              );
+            }
+            throw new ConflictException(
+              'You already belong to another active company. An authorized membership release is required before joining a new company.',
+            );
+          }
+
+          // Check subscription seat limits atomically
+          if (this.entitlementService) {
+            await this.entitlementService.assertWithinLimit(
+              invitation.tenantId,
+              'maxUsers',
+              1,
+            );
+          }
+
+          // Atomically consume the invitation (prevents concurrent double-acceptance)
+          const consumed = await tx.invitation.updateMany({
+            where: {
+              id: invitation.id,
+              status: 'PENDING',
+              revokedAt: null,
+              expiresAt: { gt: new Date() },
+            },
+            data: {
+              status: 'ACCEPTED',
+              acceptedAt: new Date(),
+            },
+          });
+
+          if (consumed.count !== 1) {
+            throw new ConflictException(
+              'This invitation has already been used or is no longer valid.',
+            );
+          }
+
+          // Ensure User record exists and matches verified Supabase UUID
+          let user = existingUser;
+          if (!user) {
+            const emailUser = await tx.user.findFirst({
+              where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+              include: { memberships: { where: { status: 'ACTIVE' } } },
+            });
+            if (emailUser) {
+              if (emailUser.memberships && emailUser.memberships.length > 0) {
+                throw new ConflictException(
+                  'You already belong to an active company.',
+                );
+              }
+              user = await tx.user.update({
+                where: { id: emailUser.id },
+                data: {
+                  id: params.userId,
+                  name: invitation.name || emailUser.name || params.name || 'Employee',
+                },
+              });
+            } else {
+              user = await tx.user.create({
+                data: {
+                  id: params.userId,
+                  email: normalizedEmail,
+                  name:
+                    invitation.name ||
+                    params.name ||
+                    normalizedEmail.split('@')[0],
+                  status: 'ACTIVE',
+                },
+              });
+            }
+          }
+
+          // Create or reactivate TenantUser membership for this tenant
+          const existingTenantUser = await tx.tenantUser.findUnique({
+            where: {
+              tenantId_userId: {
+                tenantId: invitation.tenantId,
+                userId: user.id,
+              },
+            },
+          });
+
+          if (existingTenantUser) {
+            await tx.tenantUser.update({
+              where: { id: existingTenantUser.id },
+              data: {
+                roleId: invitation.roleId,
+                departmentId: invitation.departmentId,
+                designation: invitation.designation,
+                dataScope: invitation.dataScope || 'OWN',
+                isOrgOwner: false,
+                status: 'ACTIVE',
+                releasedAt: null,
+                joinedAt: new Date(),
+              },
+            });
+          } else {
+            await tx.tenantUser.create({
+              data: {
+                tenantId: invitation.tenantId,
+                userId: user.id,
+                roleId: invitation.roleId,
+                departmentId: invitation.departmentId,
+                designation: invitation.designation,
+                dataScope: invitation.dataScope || 'OWN',
+                isOrgOwner: false,
+                status: 'ACTIVE',
+              },
+            });
+          }
+
+          await tx.auditLog.create({
+            data: {
+              userId: user.id,
+              tenantId: invitation.tenantId,
+              action: 'INVITATION_ACCEPTED',
+              module: 'Employees',
+              details: {
+                invitationId: invitation.id,
+                email: normalizedEmail,
+                roleName: invitation.role?.name,
+                designation: invitation.designation,
+                dataScope: invitation.dataScope,
+              },
+              ipAddress: params.ip || null,
+              userAgent: params.userAgent || null,
+            },
+          });
+
+          return {
+            tenantId: invitation.tenantId,
+            companyName: invitation.tenant?.name,
+            roleName: invitation.role?.name,
+          };
+        },
+      );
+
+      await invalidateGetMeCacheAsync(params.userId);
+      await invalidateUserTenantCacheAsync(params.userId);
+      return result;
+    } catch (error: any) {
+      if (
+        error?.code === 'P2002' ||
+        String(error?.message || '').includes('unique_active_tenant_user_per_user')
+      ) {
+        throw new ConflictException(
+          'You already belong to an active company workspace.',
+        );
+      }
+      throw error;
+    }
   }
 
   async deleteAccount(
@@ -555,11 +1051,10 @@ export class AuthService {
         );
       }
 
-      // Invalidate memory caches
-      invalidateGetMeCache(userId);
+      // Invalidate memory & distributed caches
+      await invalidateGetMeCacheAsync(userId);
       try {
-        const { invalidateUserTenantCache } = require('./tenant.guard');
-        invalidateUserTenantCache(userId);
+        await invalidateUserTenantCacheAsync(userId);
       } catch (_) {}
 
       this.logger.log(
@@ -611,8 +1106,10 @@ export class AuthService {
 
         for (const s of otherSessions) {
           try {
-            const { invalidateSessionCache } = require('./supabase.guard');
-            invalidateSessionCache(s.sessionId);
+            const {
+              invalidateSessionCacheAsync,
+            } = require('./supabase.guard');
+            await invalidateSessionCacheAsync(s.sessionId);
           } catch (_) {}
         }
         revokedCount = otherSessions.length;
@@ -628,8 +1125,10 @@ export class AuthService {
         });
         for (const s of allSessions) {
           try {
-            const { invalidateSessionCache } = require('./supabase.guard');
-            invalidateSessionCache(s.sessionId);
+            const {
+              invalidateSessionCacheAsync,
+            } = require('./supabase.guard');
+            await invalidateSessionCacheAsync(s.sessionId);
           } catch (_) {}
         }
         revokedCount = allSessions.length;
@@ -645,12 +1144,13 @@ export class AuthService {
       .catch(() => {});
 
     // Invalidate all identity & tenant caches for user
-    invalidateGetMeCache(userId);
+    await invalidateGetMeCacheAsync(userId);
     try {
-      const { invalidateTokenUserCache } = require('./supabase.guard');
-      invalidateTokenUserCache(userId);
-      const { invalidateUserTenantCache } = require('./tenant.guard');
-      invalidateUserTenantCache(userId);
+      const {
+        invalidateTokenUserCacheAsync,
+      } = require('./supabase.guard');
+      await invalidateTokenUserCacheAsync(userId);
+      await invalidateUserTenantCacheAsync(userId);
     } catch (_) {}
 
     try {
@@ -709,8 +1209,10 @@ export class AuthService {
 
       for (const s of priorSessions) {
         try {
-          const { invalidateSessionCache } = require('./supabase.guard');
-          invalidateSessionCache(s.sessionId);
+          const {
+            invalidateSessionCacheAsync,
+          } = require('./supabase.guard');
+          await invalidateSessionCacheAsync(s.sessionId);
         } catch (_) {}
       }
       revokedCount = priorSessions.length;
@@ -725,12 +1227,13 @@ export class AuthService {
       .catch(() => {});
 
     // Invalidate all identity & token caches
-    invalidateGetMeCache(userId);
+    await invalidateGetMeCacheAsync(userId);
     try {
-      const { invalidateTokenUserCache } = require('./supabase.guard');
-      invalidateTokenUserCache(userId);
-      const { invalidateUserTenantCache } = require('./tenant.guard');
-      invalidateUserTenantCache(userId);
+      const {
+        invalidateTokenUserCacheAsync,
+      } = require('./supabase.guard');
+      await invalidateTokenUserCacheAsync(userId);
+      await invalidateUserTenantCacheAsync(userId);
     } catch (_) {}
 
     try {

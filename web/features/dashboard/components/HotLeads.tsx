@@ -1,6 +1,7 @@
 "use client";
 
-import { CRMCard, EmptyState } from "@/shared/components/crm";
+import { CRMCard } from "@/shared/components/crm/CRMCard";
+import { EmptyState } from "@/shared/components/EmptyState";
 import { CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Flame, ArrowUpRight, CheckCircle2 } from "lucide-react";
 import { Button } from "@/shared/ui/button";

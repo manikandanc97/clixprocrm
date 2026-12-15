@@ -117,7 +117,9 @@ export type GlobalSearchResult = {
 };
 
 export const SearchService = {
-  fetchGlobalSearch: (query: string) =>
-    unwrapResponse<GlobalSearchResult[]>(client.get(`/crm/search?q=${encodeURIComponent(query)}`)),
+  fetchGlobalSearch: (query: string, signal?: AbortSignal) =>
+    unwrapResponse<GlobalSearchResult[]>(
+      client.get(`/crm/search?q=${encodeURIComponent(query)}`, signal ? { signal } : undefined)
+    ),
 };
 

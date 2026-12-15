@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Command as CommandIcon, Search, User, Building, CheckSquare, KanbanSquare, Loader2, X } from "lucide-react";
 import { useGlobalSearch } from "@/shared/hooks/use-dashboard";
 import { GlobalSearchResult } from "@/shared/lib/api/crm";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 
 export default function GlobalSearch() {
   const [isOpen, setIsOpen] = useState(false);
@@ -74,6 +74,7 @@ export default function GlobalSearch() {
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <AppIcon 
+              icon={Search}
               name="search" 
               size={15} 
               className="text-sidebar-foreground/50 group-hover:text-primary transition-colors shrink-0" 
@@ -86,7 +87,7 @@ export default function GlobalSearch() {
         </button>
       ) : (
         <div className="w-full flex items-center bg-background border border-primary px-3 h-9 rounded-lg shadow-[0_0_0_3px_rgba(var(--primary),0.12)] outline-none relative z-50">
-          <AppIcon name="search" size={15} className="text-primary shrink-0" />
+          <AppIcon icon={Search} name="search" size={15} className="text-primary shrink-0" />
           <input
             ref={inputRef}
             autoFocus

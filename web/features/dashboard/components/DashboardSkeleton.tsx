@@ -1,5 +1,3 @@
-"use client";
-
 import React from "react";
 import { CRMCard } from "@/shared/components/crm/CRMCard";
 import { CardContent, CardHeader } from "@/shared/ui/card";

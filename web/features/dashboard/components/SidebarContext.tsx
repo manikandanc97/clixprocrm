@@ -11,13 +11,12 @@ type SidebarContextType = {
 const SidebarContext = createContext<SidebarContextType | undefined>(undefined);
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
-  const sidebarCollapsed = useCRMStore(state => state.sidebarCollapsed);
-  const setSidebarCollapsed = useCRMStore(state => state.setSidebarCollapsed);
-  
-  const toggleSidebar = React.useCallback(
-    () => setSidebarCollapsed(!sidebarCollapsed),
-    [sidebarCollapsed, setSidebarCollapsed]
-  );
+  const sidebarCollapsed = useCRMStore((state) => state.sidebarCollapsed);
+
+  const toggleSidebar = React.useCallback(() => {
+    const { sidebarCollapsed: current, setSidebarCollapsed } = useCRMStore.getState();
+    setSidebarCollapsed(!current);
+  }, []);
 
   const contextValue = React.useMemo(
     () => ({ isCollapsed: sidebarCollapsed, toggleSidebar }),

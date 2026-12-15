@@ -5,9 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { UserStatus } from '@prisma/client';
-import { invalidateGetMeCache } from '../../auth/auth.service';
-import { invalidateTokenUserCache } from '../../auth/supabase.guard';
-import { invalidateUserTenantCache } from '../../auth/tenant.guard';
+import { invalidateGetMeCacheAsync } from '../../auth/auth-profile-cache.util';
+import {
+  invalidateSessionCacheAsync,
+  invalidateTokenUserCacheAsync,
+} from '../../auth/supabase.guard';
+import { invalidateUserTenantCacheAsync } from '../../auth/tenant.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -173,11 +176,20 @@ export class PlatformUsersService {
         where: { userId: id },
         data: { status },
       });
+      await this.prisma.userSession
+        .updateMany({
+          where: { userId: id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        })
+        .catch(() => {});
+      await invalidateSessionCacheAsync(undefined, id);
     }
 
-    invalidateTokenUserCache(id);
-    invalidateUserTenantCache(id);
-    invalidateGetMeCache(id);
+    await Promise.all([
+      invalidateTokenUserCacheAsync(id),
+      invalidateUserTenantCacheAsync(id),
+      invalidateGetMeCacheAsync(id),
+    ]);
 
     await this.prisma.createSealedAuditLog({
       userId: adminActorId,
@@ -310,13 +322,14 @@ export class PlatformUsersService {
     } catch {}
 
     // Immediate cache invalidation for both accounts
-    invalidateTokenUserCache(adminActorId);
-    invalidateUserTenantCache(adminActorId);
-    invalidateGetMeCache(adminActorId);
-
-    invalidateTokenUserCache(targetUserId);
-    invalidateUserTenantCache(targetUserId);
-    invalidateGetMeCache(targetUserId);
+    await Promise.all([
+      invalidateTokenUserCacheAsync(adminActorId),
+      invalidateUserTenantCacheAsync(adminActorId),
+      invalidateGetMeCacheAsync(adminActorId),
+      invalidateTokenUserCacheAsync(targetUserId),
+      invalidateUserTenantCacheAsync(targetUserId),
+      invalidateGetMeCacheAsync(targetUserId),
+    ]);
 
     return {
       success: true,
@@ -521,9 +534,11 @@ export class PlatformUsersService {
     } catch {}
 
     // 10. Cache invalidation
-    invalidateTokenUserCache(id);
-    invalidateUserTenantCache(id);
-    invalidateGetMeCache(id);
+    await Promise.all([
+      invalidateTokenUserCacheAsync(id),
+      invalidateUserTenantCacheAsync(id),
+      invalidateGetMeCacheAsync(id),
+    ]);
 
     return {
       success: true,

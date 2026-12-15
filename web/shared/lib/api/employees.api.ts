@@ -26,12 +26,60 @@ async function unwrapResponse<T>(request: Promise<{ data: ApiResponseType<T> }>)
   }
 }
 
+export interface EmployeeInvitationType {
+  id: string;
+  name?: string | null;
+  email: string;
+  roleId: string;
+  roleName?: string;
+  departmentId?: string | null;
+  departmentName?: string | null;
+  designation?: string | null;
+  dataScope: "OWN" | "TEAM" | "SUBORDINATES" | "BRANCH" | "ORGANIZATION" | "SHARED";
+  status: "PENDING" | "ACCEPTED" | "REVOKED" | "EXPIRED";
+  expiresAt: string;
+  acceptedAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
+  inviteUrl?: string;
+}
+
 export function fetchEmployees() {
   return unwrapResponse<EmployeesDataType>(client.get("/crm/employees"));
 }
 
-export function createEmployee(data: Partial<EmployeeType>) {
-  return unwrapResponse<EmployeeType>(client.post("/crm/employees", data));
+export function fetchEmployeeInvitations() {
+  return unwrapResponse<{ invitations: EmployeeInvitationType[] }>(
+    client.get("/crm/employees/invitations")
+  );
+}
+
+export function revokeEmployeeInvitation(id: string) {
+  return unwrapResponse<EmployeeInvitationType>(
+    client.post(`/crm/employees/invitations/${id}/revoke`)
+  );
+}
+
+export function resendEmployeeInvitation(id: string) {
+  return unwrapResponse<EmployeeInvitationType & { inviteUrl: string }>(
+    client.post(`/crm/employees/invitations/${id}/resend`)
+  );
+}
+
+export function releaseEmployeeMembership(id: string) {
+  return unwrapResponse<{ id: string; released: boolean }>(
+    client.post(`/crm/employees/${id}/release`)
+  );
+}
+
+export function createEmployee(data: Partial<EmployeeType> & {
+  departmentId?: string;
+  designation?: string;
+  dataScope?: string;
+}) {
+  return unwrapResponse<EmployeeType & { inviteUrl?: string; inviteToken?: string }>(
+    client.post("/crm/employees", data)
+  );
 }
 
 export function updateEmployee(id: string, data: Partial<EmployeeType>) {

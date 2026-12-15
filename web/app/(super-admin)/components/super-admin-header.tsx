@@ -9,7 +9,8 @@ import CurrencySwitcher from "@/features/dashboard/components/CurrencySwitcher";
 import NotificationPanel from "@/features/dashboard/components/NotificationPanel";
 import ThemeToggle from "@/features/dashboard/components/ThemeToggle";
 import { getInitials } from "@/shared/utils/formatters";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
+import { Menu } from "lucide-react";
+import { AppIcon } from "@/shared/components/icons/app-icon";
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/shared/ui/sheet";
 import { Button } from "@/shared/ui/button";
 import { SuperAdminSidebar } from "./super-admin-sidebar";
@@ -48,7 +49,7 @@ export function SuperAdminHeader() {
           <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="md:hidden shrink-0 w-9 h-9 rounded-lg hover:bg-sidebar-accent/60 text-sidebar-foreground/70 cursor-pointer" aria-label="Open navigation menu">
-                <AppIcon name="menu" size={18} />
+                <AppIcon icon={Menu} name="menu" size={18} />
               </Button>
             </SheetTrigger>
             <SheetContent side="left" className="p-0 w-[270px] bg-transparent border-0 shadow-none [&>button]:hidden flex flex-col pt-3 pl-3">

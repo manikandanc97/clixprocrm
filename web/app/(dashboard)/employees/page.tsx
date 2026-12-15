@@ -8,7 +8,18 @@ import {
   Download,
   Trash2,
   RotateCcw,
+  Mail,
+  Ban,
+  Send,
+  Copy,
 } from "lucide-react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  fetchEmployeeInvitations,
+  resendEmployeeInvitation,
+  revokeEmployeeInvitation,
+  type EmployeeInvitationType,
+} from "@/shared/lib/api/employees.api";
 import { Button } from "@/shared/ui/button";
 import {
   Select,
@@ -60,6 +71,39 @@ export default function EmployeesPage() {
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const deleteMutation = useDeleteEmployee();
+  const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<"all" | "active" | "suspended" | "invitations">("all");
+
+  const { data: invitationsData, isLoading: invitationsLoading } = useQuery({
+    queryKey: ["employee-invitations"],
+    queryFn: fetchEmployeeInvitations,
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: revokeEmployeeInvitation,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["employee-invitations"] });
+      toast.success("Invitation revoked");
+    },
+    onError: (err: Error) => toast.error(err.message || "Failed to revoke invitation"),
+  });
+
+  const resendMutation = useMutation({
+    mutationFn: resendEmployeeInvitation,
+    onSuccess: async (data) => {
+      queryClient.invalidateQueries({ queryKey: ["employee-invitations"] });
+      if (data?.inviteUrl && navigator?.clipboard) {
+        await navigator.clipboard.writeText(data.inviteUrl).catch(() => {});
+        toast.success("Invitation resent & new link copied to clipboard");
+      } else {
+        toast.success("Invitation resent");
+      }
+    },
+    onError: (err: Error) => toast.error(err.message || "Failed to resend invitation"),
+  });
+
+  const invitationsList: EmployeeInvitationType[] = invitationsData?.invitations || [];
+  const pendingInvitesCount = invitationsList.filter((i) => i.status === "PENDING").length;
 
   // URL state (?new=true auto open handler)
   useEmployeesUrlState({
@@ -158,10 +202,10 @@ export default function EmployeesPage() {
       {/* 1. Standard Page Header */}
       <CRMPageHeader
         title="Employees"
-        description="Manage your workforce, assign roles, monitor activity, and track staff performance."
+        description="Invite team members with Google sign-in, manage roles and permissions, and review invitations."
         icon={Users}
         primaryAction={{
-          label: "Add Employee",
+          label: "Invite Employee",
           icon: UserPlus,
           onClick: () => {
             setSelectedEmployee(null);
@@ -170,8 +214,145 @@ export default function EmployeesPage() {
         }}
       />
 
+      {/* Quick View Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: "all", label: "All Employees" },
+            { id: "active", label: "Active Employees" },
+            { id: "suspended", label: "Suspended Employees" },
+            { id: "invitations", label: `Pending Invitations (${pendingInvitesCount})` },
+          ] as const
+        ).map((tab) => (
+          <Button
+            key={tab.id}
+            type="button"
+            variant={activeTab === tab.id ? "default" : "outline"}
+            size="sm"
+            onClick={() => {
+              setActiveTab(tab.id);
+              if (tab.id === "all") setStatusFilter("ALL");
+              if (tab.id === "active") setStatusFilter("ACTIVE");
+              if (tab.id === "suspended") setStatusFilter("SUSPENDED");
+            }}
+            className="h-8 text-xs font-semibold rounded-lg"
+          >
+            {tab.label}
+          </Button>
+        ))}
+      </div>
+
       {/* 2. Main Data Card Container */}
       <CRMTableCard>
+        {activeTab === "invitations" ? (
+          <div className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-foreground">
+                Employee Invitations ({invitationsList.length})
+              </h3>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setSelectedEmployee(null);
+                  setIsAddModalOpen(true);
+                }}
+                className="h-8 text-xs gap-1.5"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Invite Employee
+              </Button>
+            </div>
+
+            {invitationsLoading ? (
+              <p className="text-xs text-muted-foreground py-8 text-center">
+                Loading invitations…
+              </p>
+            ) : invitationsList.length === 0 ? (
+              <p className="text-xs text-muted-foreground py-8 text-center">
+                No employee invitations yet. Click &ldquo;Invite Employee&rdquo; to send a Google sign-in invite.
+              </p>
+            ) : (
+              <div className="overflow-x-auto border border-border rounded-xl">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-muted/40 text-muted-foreground uppercase text-[11px]">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Employee</th>
+                      <th className="px-4 py-3 font-semibold">Role &amp; Designation</th>
+                      <th className="px-4 py-3 font-semibold">Scope</th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
+                      <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {invitationsList.map((inv) => (
+                      <tr key={inv.id} className="hover:bg-muted/20">
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-foreground">{inv.name || "—"}</div>
+                          <div className="text-muted-foreground flex items-center gap-1">
+                            <Mail className="w-3 h-3" />
+                            {inv.email}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-foreground">{inv.roleName || "—"}</div>
+                          {inv.designation && (
+                            <div className="text-muted-foreground">{inv.designation}</div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-[11px]">{inv.dataScope}</td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              inv.status === "PENDING"
+                                ? "bg-amber-500/10 text-amber-600"
+                                : inv.status === "ACCEPTED"
+                                  ? "bg-emerald-500/10 text-emerald-600"
+                                  : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {inv.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-1.5">
+                          {inv.status !== "ACCEPTED" && (
+                            <>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={resendMutation.isPending}
+                                onClick={() => resendMutation.mutate(inv.id)}
+                                className="h-7 px-2 text-[11px] gap-1"
+                              >
+                                <Send className="w-3 h-3" />
+                                Resend
+                              </Button>
+                              {inv.status === "PENDING" && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={revokeMutation.isPending}
+                                  onClick={() => revokeMutation.mutate(inv.id)}
+                                  className="h-7 px-2 text-[11px] gap-1 text-destructive hover:text-destructive"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  Revoke
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+        <>
         {/* Canonical Toolbar */}
         <CRMToolbar
           searchQuery={search}
@@ -299,12 +480,14 @@ export default function EmployeesPage() {
           itemName="Employees"
           pageSizeOptions={[10, 25, 50, 100]}
         />
+        </>
+        )}
       </CRMTableCard>
 
-      {/* 5. Add Employee Modal */}
+      {/* 5. Invite Employee Modal */}
       <FormModal
-        title="Add New Employee"
-        description="Fill in employee details to create their CRM staff profile."
+        title="Invite Employee"
+        description="Send a secure single-use Google sign-in invitation to join your company."
         isOpen={isAddModalOpen}
         onOpenChange={(open) => {
           setIsAddModalOpen(open);

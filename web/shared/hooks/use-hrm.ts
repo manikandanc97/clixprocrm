@@ -10,13 +10,18 @@ import {
 import { useAuth } from "@/features/auth/components/auth-provider";
 
 export function useEmployees() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   return useQuery({
-    queryKey: ["employees"],
+    queryKey: ["employees", user?.tenantId ?? "anon"],
     queryFn: fetchEmployees,
     enabled: isAuthenticated,
-    refetchInterval: 30000,
-    staleTime: 30000,
+    refetchInterval: () =>
+      typeof document !== "undefined" && document.visibilityState === "hidden"
+        ? false
+        : 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
   });
 }
 

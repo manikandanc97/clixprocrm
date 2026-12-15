@@ -1,4 +1,5 @@
-import { CRMPageContainer, CRMMetricsGrid } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
+import { CRMMetricsGrid } from "@/shared/components/crm/CRMMetricsGrid";
 import { 
   PageHeaderSkeleton, 
   MetricCardSkeleton, 

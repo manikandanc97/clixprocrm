@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module';
 import { EmailService } from '../common/services/email.service';
+import { StorageService } from '../common/services/storage.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { InvoiceSettingsController } from './controllers/invoice-settings.controller';
 import { InvoicesController } from './controllers/invoices.controller';
@@ -15,7 +17,7 @@ import { QuotationsService } from './services/quotations.service';
 import { RevenueService } from './services/revenue.service';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, AuthModule],
   controllers: [
     RevenueController,
     InvoicesController,
@@ -32,6 +34,7 @@ import { RevenueService } from './services/revenue.service';
     InvoicePdfService,
     InvoiceEmailService,
     EmailService,
+    StorageService,
   ],
   exports: [
     RevenueService,

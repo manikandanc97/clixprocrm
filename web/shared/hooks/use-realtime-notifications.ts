@@ -16,6 +16,7 @@ export function useRealtimeNotifications() {
   const { user, isAuthenticated } = useAuth();
   const queryClient = useQueryClient();
   const channelRef = useRef<RealtimeChannel | null>(null);
+  const invalidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!isAuthenticated || !user?.id) {
@@ -24,6 +25,22 @@ export function useRealtimeNotifications() {
 
     const supabase = createClient();
     const channelName = `notifications-${user.id}`;
+
+    // Prevent duplicate subscriptions on the same channel name
+    if (channelRef.current) {
+      supabase.removeChannel(channelRef.current);
+      channelRef.current = null;
+    }
+
+    const scheduleNotificationsInvalidation = () => {
+      if (invalidateTimerRef.current) {
+        clearTimeout(invalidateTimerRef.current);
+      }
+      invalidateTimerRef.current = setTimeout(() => {
+        invalidateTimerRef.current = null;
+        queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      }, 250);
+    };
 
     const channel = supabase
       .channel(channelName)
@@ -36,9 +53,8 @@ export function useRealtimeNotifications() {
           filter: `userId=eq.${user.id}`,
         },
         (payload) => {
-          // Immediately invalidate notification queries for fresh data
-          queryClient.invalidateQueries({ queryKey: ["notifications"] });
-          queryClient.invalidateQueries({ queryKey: ["dashboardData"] });
+          // Coalesce burst notification events into a single query invalidation
+          scheduleNotificationsInvalidation();
 
           if (payload.eventType === "INSERT" && payload.new) {
             const newNotif = payload.new as {
@@ -81,6 +97,10 @@ export function useRealtimeNotifications() {
     channelRef.current = channel;
 
     return () => {
+      if (invalidateTimerRef.current) {
+        clearTimeout(invalidateTimerRef.current);
+        invalidateTimerRef.current = null;
+      }
       if (channelRef.current) {
         supabase.removeChannel(channelRef.current);
         channelRef.current = null;

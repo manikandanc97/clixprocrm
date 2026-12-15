@@ -41,7 +41,8 @@ export class RolesGuard implements CanActivate {
     if (
       normalizedRole === 'SUPERADMIN' ||
       normalizedRole === 'ADMIN' ||
-      normalizedRole === 'OWNER'
+      normalizedRole === 'OWNER' ||
+      normalizedRole === 'COMPANYOWNER'
     ) {
       return true;
     }

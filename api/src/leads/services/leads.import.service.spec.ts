@@ -12,10 +12,12 @@ describe('LeadsImportService Suite', () => {
     mockTx = {
       company: {
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
       },
       lead: {
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
         update: jest.fn(),
       },
@@ -143,6 +145,9 @@ describe('LeadsImportService Suite', () => {
 
   it('should handle duplicate strategy "skip"', async () => {
     mockTx.lead.findFirst.mockResolvedValue({ id: 'existing-lead-1' });
+    mockTx.lead.findMany.mockResolvedValue([
+      { id: 'existing-lead-1', emailHash: 'hash_existing@example.com' },
+    ]);
 
     const leads = [{ name: 'Existing User', email: 'existing@example.com' }];
     const result = await service.bulkImportLeads(
@@ -165,6 +170,14 @@ describe('LeadsImportService Suite', () => {
       companyId: 'comp-1',
       assignedToId: 'usr-assigned',
     });
+    mockTx.lead.findMany.mockResolvedValue([
+      {
+        id: 'existing-lead-1',
+        emailHash: 'hash_existing@example.com',
+        companyId: 'comp-1',
+        assignedToId: 'usr-assigned',
+      },
+    ]);
     mockTx.lead.update.mockResolvedValue({ id: 'existing-lead-1' });
     mockTx.auditLog.create.mockResolvedValue({ id: 'al-1' });
 

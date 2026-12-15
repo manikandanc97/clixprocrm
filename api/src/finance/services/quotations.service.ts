@@ -1,6 +1,18 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import {
+  RecordAccessContext,
+  UserAuthContext,
+} from '../../auth/authorization/authorization-types';
+import { AuthorizationService } from '../../auth/authorization/authorization.service';
 import { EncryptionService } from '../../common/encryption/encryption.service';
+import { StorageService } from '../../common/services/storage.service';
 import {
   formatCurrency,
   formatDate,
@@ -17,7 +29,141 @@ export class QuotationsService {
   constructor(
     private prisma: PrismaService,
     private readonly enc: EncryptionService,
+    @Optional() private readonly authService?: AuthorizationService,
+    @Optional() private readonly storageService?: StorageService,
   ) {}
+
+  private requireAuthService(userContext?: UserAuthContext): void {
+    if (userContext && !this.authService) {
+      throw new ForbiddenException('Authorization service unavailable');
+    }
+  }
+
+  private toRecordContext(quotation: any): RecordAccessContext {
+    return {
+      id: quotation.id,
+      tenantId: quotation.tenantId,
+      assignedToId: quotation.assignedToId ?? null,
+      teamId: quotation.teamId ?? null,
+      branchId: quotation.branchId ?? null,
+      resourceType: 'quotation',
+    };
+  }
+
+  private async authorizeAction(
+    userContext: UserAuthContext | undefined,
+    permission: string,
+    quotation?: any,
+  ): Promise<void> {
+    if (!userContext) return;
+    this.requireAuthService(userContext);
+    await this.authService!.authorize(
+      userContext,
+      permission,
+      quotation ? this.toRecordContext(quotation) : undefined,
+    );
+  }
+
+  private async validateRelatedRecords(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    data: Partial<CreateQuotationDto> & {
+      customerId?: string;
+      dealId?: string;
+      assignedToId?: string;
+      teamId?: string;
+      branchId?: string;
+    },
+    userContext?: UserAuthContext,
+  ): Promise<void> {
+    if (data.leadId) {
+      const lead = await tx.lead.findFirst({
+        where: { id: data.leadId, tenantId, deletedAt: null },
+        select: {
+          id: true,
+          tenantId: true,
+          assignedToId: true,
+          createdById: true,
+          teamId: true,
+          branchId: true,
+        },
+      });
+      if (!lead) {
+        throw new NotFoundException('Lead not found');
+      }
+      if (userContext) {
+        this.requireAuthService(userContext);
+        await this.authService!.authorize(userContext, 'crm:leads:view', {
+          ...lead,
+          resourceType: 'lead',
+        });
+      }
+    }
+
+    if (data.customerId) {
+      const customer = await tx.customer.findFirst({
+        where: { id: data.customerId, tenantId, deletedAt: null },
+        select: {
+          id: true,
+          tenantId: true,
+          assignedToId: true,
+        },
+      });
+      if (!customer) {
+        throw new NotFoundException('Customer not found');
+      }
+      if (userContext) {
+        this.requireAuthService(userContext);
+        await this.authService!.authorize(userContext, 'crm:customers:view', {
+          ...customer,
+          resourceType: 'customer',
+        });
+      }
+    }
+
+    if (data.dealId) {
+      const deal = await tx.deal.findFirst({
+        where: { id: data.dealId, tenantId, deletedAt: null },
+        select: {
+          id: true,
+          tenantId: true,
+          ownerId: true,
+        },
+      });
+      if (!deal) {
+        throw new NotFoundException('Deal not found');
+      }
+      if (userContext) {
+        this.requireAuthService(userContext);
+        await this.authService!.authorize(userContext, 'crm:deals:view', {
+          ...deal,
+          resourceType: 'deal',
+        });
+      }
+    }
+
+    if (data.assignedToId) {
+      const member = await tx.tenantUser.findFirst({
+        where: { tenantId, userId: data.assignedToId, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (!member) {
+        throw new ForbiddenException(
+          'Assigned user is not an active member of this tenant',
+        );
+      }
+    }
+
+    if (data.teamId) {
+      const team = await tx.team.findFirst({
+        where: { id: data.teamId, tenantId },
+        select: { id: true },
+      });
+      if (!team) {
+        throw new BadRequestException('Team not found in this tenant');
+      }
+    }
+  }
 
   private async getTenantCurrency(tenantId: string): Promise<string> {
     return getCachedTenantCurrency(this.prisma, tenantId);
@@ -39,16 +185,36 @@ export class QuotationsService {
     return `QT-${String(nextSeq).padStart(4, '0')}`;
   }
 
-  async createQuotation(tenantId: string, data: CreateQuotationDto) {
+  async createQuotation(
+    tenantId: string,
+    data: CreateQuotationDto,
+    userContext?: UserAuthContext,
+  ) {
+    await this.authorizeAction(userContext, 'crm:quotations:create');
+
     const result = await this.prisma.withTenantContext(
       { tenantId },
       async (tx) => {
+        await this.validateRelatedRecords(tx, tenantId, data, userContext);
+
         const quoteNumber =
           data.quoteNumber || (await this.generateQuoteNumber(tenantId, tx));
+        const assignedToId =
+          (data as any).assignedToId ?? userContext?.userId ?? undefined;
+        const branchId =
+          (data as any).branchId ?? userContext?.branchId ?? undefined;
+
         const quotation = await tx.quotation.create({
           data: {
             tenantId,
             leadId: data.leadId,
+            ...((data as any).customerId
+              ? { customerId: (data as any).customerId }
+              : {}),
+            ...((data as any).dealId ? { dealId: (data as any).dealId } : {}),
+            ...(assignedToId ? { assignedToId } : {}),
+            ...((data as any).teamId ? { teamId: (data as any).teamId } : {}),
+            ...(branchId ? { branchId } : {}),
             quoteNumber,
             client: this.enc.encrypt(data.client)!, // Encrypt client name
             amount: data.amount || 0,
@@ -76,14 +242,22 @@ export class QuotationsService {
     tenantId: string,
     id: string,
     data: Partial<CreateQuotationDto>,
+    userContext?: UserAuthContext,
   ) {
     const result = await this.prisma.withTenantContext(
       { tenantId },
       async (tx) => {
         const existing = await tx.quotation.findFirst({
-          where: { id, tenantId },
+          where: { id, tenantId, deletedAt: null },
         });
         if (!existing) throw new NotFoundException('Quotation not found');
+
+        await this.authorizeAction(
+          userContext,
+          'crm:quotations:edit',
+          existing,
+        );
+        await this.validateRelatedRecords(tx, tenantId, data, userContext);
 
         return tx.quotation.update({
           where: { id },
@@ -92,6 +266,21 @@ export class QuotationsService {
               client: this.enc.encrypt(data.client) ?? data.client,
             }),
             ...(data.leadId && { lead: { connect: { id: data.leadId } } }),
+            ...((data as any).customerId && {
+              customer: { connect: { id: (data as any).customerId } },
+            }),
+            ...((data as any).dealId && {
+              deal: { connect: { id: (data as any).dealId } },
+            }),
+            ...((data as any).assignedToId && {
+              assignedTo: { connect: { id: (data as any).assignedToId } },
+            }),
+            ...((data as any).teamId !== undefined && {
+              teamId: (data as any).teamId,
+            }),
+            ...((data as any).branchId !== undefined && {
+              branchId: (data as any).branchId,
+            }),
             ...(data.amount !== undefined && { amount: data.amount }),
             ...(data.status && { status: data.status }),
             ...(data.validTill !== undefined && {
@@ -113,14 +302,24 @@ export class QuotationsService {
     return result;
   }
 
-  async deleteQuotation(tenantId: string, id: string) {
+  async deleteQuotation(
+    tenantId: string,
+    id: string,
+    userContext?: UserAuthContext,
+  ) {
     const result = await this.prisma.withTenantContext(
       { tenantId },
       async (tx) => {
         const existing = await tx.quotation.findFirst({
-          where: { id, tenantId },
+          where: { id, tenantId, deletedAt: null },
         });
         if (!existing) throw new NotFoundException('Quotation not found');
+
+        await this.authorizeAction(
+          userContext,
+          'crm:quotations:delete',
+          existing,
+        );
 
         return tx.quotation.update({
           where: { id },
@@ -137,14 +336,21 @@ export class QuotationsService {
     tenantId: string,
     id: string,
     data: UpdateQuotationStatusDto,
+    userContext?: UserAuthContext,
   ) {
     const result = await this.prisma.withTenantContext(
       { tenantId },
       async (tx) => {
         const quotation = await tx.quotation.findFirst({
-          where: { id, tenantId },
+          where: { id, tenantId, deletedAt: null },
         });
         if (!quotation) throw new NotFoundException('Quotation not found');
+
+        await this.authorizeAction(
+          userContext,
+          'crm:quotations:edit',
+          quotation,
+        );
 
         return tx.quotation.update({
           where: { id },
@@ -157,17 +363,168 @@ export class QuotationsService {
     return result;
   }
 
-  async getQuotations(tenantId: string, page = 1, limit = 10, search = '') {
+  async getQuotationById(
+    tenantId: string,
+    id: string,
+    userContext?: UserAuthContext,
+  ) {
+    await this.authorizeAction(userContext, 'crm:quotations:view');
+
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
+      const [q, currency] = await Promise.all([
+        tx.quotation.findFirst({
+          where: { id, tenantId, deletedAt: null },
+          include: {
+            lead: {
+              select: {
+                id: true,
+                name: true,
+                company: true,
+                email: true,
+                phone: true,
+              },
+            },
+          },
+        }),
+        this.getTenantCurrency(tenantId),
+      ]);
+
+      if (!q) {
+        throw new NotFoundException('Quotation not found');
+      }
+
+      await this.authorizeAction(userContext, 'crm:quotations:view', q);
+
+      return {
+        id: q.id,
+        quoteId: q.quoteNumber,
+        client: this.enc.decrypt(q.client),
+        leadId: q.leadId,
+        leadName: q.lead?.name
+          ? this.enc.decrypt(q.lead.name)
+          : this.enc.decrypt(q.client),
+        leadDetails: q.lead
+          ? {
+              name: this.enc.decrypt(q.lead.name),
+              email: this.enc.decrypt(q.lead.email),
+              phone: this.enc.decrypt(q.lead.phone),
+              company: this.enc.decrypt(q.lead.company),
+            }
+          : undefined,
+        amount: formatCurrency(toNumber(q.amount), currency),
+        amountValue: toNumber(q.amount),
+        status: q.status,
+        validTill: formatDate(q.validTill || new Date()),
+        validTillValue: q.validTill
+          ? new Date(q.validTill).toISOString()
+          : null,
+        items: q.items,
+        notes: this.enc.decrypt(q.notes),
+        discount: toNumber(q.discount),
+        tax: toNumber(q.tax),
+      };
+    });
+  }
+
+  async getAuthorizedDocumentStream(
+    tenantId: string,
+    quotationId: string,
+    storagePath: string,
+    userContext?: UserAuthContext,
+  ): Promise<{ buffer: Buffer; fileName: string }> {
+    if (!this.storageService) {
+      throw new ForbiddenException('Document storage service unavailable');
+    }
+
+    await this.authorizeAction(userContext, 'crm:quotations:view');
+
+    const quotation = await this.prisma.withTenantContext(
+      { tenantId },
+      async (tx) =>
+        tx.quotation.findFirst({
+          where: { id: quotationId, tenantId, deletedAt: null },
+        }),
+    );
+
+    if (!quotation) {
+      throw new NotFoundException('Quotation not found');
+    }
+
+    await this.authorizeAction(userContext, 'crm:quotations:view', quotation);
+
+    return this.storageService.downloadPrivateDocument(
+      tenantId,
+      storagePath,
+      `quotations/${quotationId}`,
+    );
+  }
+
+  async getAuthorizedDocumentSignedUrl(
+    tenantId: string,
+    quotationId: string,
+    storagePath: string,
+    userContext?: UserAuthContext,
+    expiresInSeconds = 300,
+  ): Promise<string> {
+    if (!this.storageService) {
+      throw new ForbiddenException('Document storage service unavailable');
+    }
+
+    await this.authorizeAction(userContext, 'crm:quotations:view');
+
+    const quotation = await this.prisma.withTenantContext(
+      { tenantId },
+      async (tx) =>
+        tx.quotation.findFirst({
+          where: { id: quotationId, tenantId, deletedAt: null },
+        }),
+    );
+
+    if (!quotation) {
+      throw new NotFoundException('Quotation not found');
+    }
+
+    await this.authorizeAction(userContext, 'crm:quotations:view', quotation);
+
+    return this.storageService.createPrivateDocumentSignedUrl(
+      tenantId,
+      storagePath,
+      expiresInSeconds,
+      `quotations/${quotationId}`,
+    );
+  }
+
+  async getQuotations(
+    tenantId: string,
+    page = 1,
+    limit = 10,
+    search = '',
+    userContext?: UserAuthContext,
+  ) {
+    await this.authorizeAction(userContext, 'crm:quotations:view');
+
+    const scopeWhere: Prisma.QuotationWhereInput = userContext
+      ? await this.authService!.buildScopeWhereClause(
+          userContext,
+          'crm:quotations:view',
+          'quotation',
+        )
+      : { tenantId, deletedAt: null };
+
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       page = Math.max(1, page);
       limit = Math.max(1, Math.min(limit, 500));
       const skip = (page - 1) * limit;
-      const where: Prisma.QuotationWhereInput = { tenantId, deletedAt: null };
+      const where: Prisma.QuotationWhereInput = { ...scopeWhere };
 
       if (search) {
-        where.OR = [
-          { quoteNumber: { contains: search, mode: 'insensitive' } },
-          { client: { contains: search, mode: 'insensitive' } },
+        where.AND = [
+          {
+            OR: [
+              { quoteNumber: { contains: search, mode: 'insensitive' } },
+              { client: { contains: search, mode: 'insensitive' } },
+            ],
+          },
         ];
       }
 
@@ -209,15 +566,15 @@ export class QuotationsService {
 
       if (expiredIds.length > 0) {
         await tx.quotation.updateMany({
-          where: { id: { in: expiredIds } },
+          where: { id: { in: expiredIds }, tenantId },
           data: { status: 'EXPIRED' },
         });
       }
 
-      // Stats from FULL dataset
+      // Stats from scoped dataset
       const allStats = await tx.quotation.groupBy({
         by: ['status'],
-        where: { tenantId, deletedAt: null },
+        where: scopeWhere,
         _count: { id: true },
         _sum: { amount: true },
       });

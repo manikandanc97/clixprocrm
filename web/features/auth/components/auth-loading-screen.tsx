@@ -21,7 +21,7 @@ import { motion, AnimatePresence, useReducedMotion, type Variants } from "framer
 import { AlertCircle, RotateCcw, LogOut } from "lucide-react";
 import { ClixProIcon } from "@/shared/ui/logo";
 import { Button } from "@/shared/ui/button";
-import { useAuth, type AuthInitStage } from "./auth-provider";
+import { useAuth, useAuthInitStage, type AuthInitStage } from "./auth-provider";
 
 interface AuthLoadingScreenProps {
   heading?: string;
@@ -79,8 +79,9 @@ export default function AuthLoadingScreen({
     authContext = null;
   }
 
+  const contextStage = useAuthInitStage();
   const currentStage: AuthInitStage =
-    propStage || authContext?.initStage || "connecting";
+    propStage || contextStage || "connecting";
   const rawError = propError !== undefined ? propError : authContext?.initError;
 
   const [hasTimedOut, setHasTimedOut] = useState(false);

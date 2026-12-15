@@ -1,7 +1,5 @@
-"use client";
-
 import React from "react";
-import { CRMPageContainer } from "@/shared/components/crm";
+import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
 import { Skeleton } from "@/shared/ui/skeleton";
 
 export function CalendarSkeleton() {
