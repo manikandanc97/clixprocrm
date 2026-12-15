@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
-import { useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 import { QuotationType } from "@/shared/types/quotation";
+import { useEntityUrlState } from "@/shared/hooks/use-entity-url-state";
 
 export interface QuotationsUrlStateOptions {
   safeQuotations: QuotationType[];
@@ -12,12 +12,6 @@ export interface QuotationsUrlStateOptions {
 
 /**
  * Syncs URL search parameters to modal/panel state on mount and param changes.
- *
- * Handled params:
- *   ?customize=true        → opens the customize panel (no default section)
- *   ?customize=<section>   → opens the customize panel scrolled to <section>
- *   ?edit=<id>             → finds the matching quotation and opens edit modal, then strips param
- *   ?new=true              → opens the create modal on mount, then strips param
  */
 export function useQuotationsUrlState({
   safeQuotations,
@@ -26,18 +20,18 @@ export function useQuotationsUrlState({
   setIsAddModalOpen,
   setQuoteToEdit,
 }: QuotationsUrlStateOptions) {
-  const searchParams = useSearchParams();
+  const { isCustomizeOpen, customizeDefaultSection, searchParams } = useEntityUrlState({
+    setIsCreateModalOpen: setIsAddModalOpen,
+    onOpenCreate: () => setQuoteToEdit(null)
+  });
 
-  // ?customize=true | ?customize=<section>
   useEffect(() => {
-    const cust = searchParams.get("customize");
-    if (cust) {
-      if (cust !== "true") {
-        setCustomizeDefaultSection(cust);
-      }
-      setIsCustomizeOpen(true);
-    }
-  }, [searchParams, setCustomizeDefaultSection, setIsCustomizeOpen]);
+    setIsCustomizeOpen(isCustomizeOpen);
+  }, [isCustomizeOpen, setIsCustomizeOpen]);
+
+  useEffect(() => {
+    setCustomizeDefaultSection(customizeDefaultSection);
+  }, [customizeDefaultSection, setCustomizeDefaultSection]);
 
   // ?edit=<id>
   useEffect(() => {
@@ -55,18 +49,4 @@ export function useQuotationsUrlState({
       window.history.replaceState({}, "", newUrl.toString());
     }
   }, [searchParams, safeQuotations, setIsAddModalOpen, setQuoteToEdit]);
-
-  // ?new=true — handled once on mount via newHandledRef
-  const newHandledRef = useRef(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("new") === "true" && !newHandledRef.current) {
-      newHandledRef.current = true;
-      setQuoteToEdit(null);
-      setIsAddModalOpen(true);
-      const newUrl = window.location.pathname;
-      window.history.replaceState({}, "", newUrl);
-    }
-  }, [setIsAddModalOpen, setQuoteToEdit]);
 }

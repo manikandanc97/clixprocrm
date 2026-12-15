@@ -2,11 +2,10 @@
 
 import React from "react";
 import { Activity } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/shared/ui/card";
 import { SalesActivityType } from "@/shared/types/report";
 import { motion } from "framer-motion";
-import { AppIcon } from "@/shared/components/icons/icon-registry";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/shared/ui/tooltip";
+import { ReportWidgetCard } from "./ReportWidgetCard";
 
 interface SalesActivitiesProps {
   data: SalesActivityType[];
@@ -49,60 +48,51 @@ const SalesActivities = ({ data }: SalesActivitiesProps) => {
   ];
 
   return (
-    <div
-      className="min-w-0 h-full flex flex-col animate-in fade-in slide-in-from-bottom-2 duration-300"
+    <ReportWidgetCard
+      title="Sales Activities"
+      description="Meetings and tasks execution"
+      icon={Activity}
+      iconName="activity"
+      iconContainerClassName="bg-cyan-500/10 text-cyan-600 border-cyan-500/20"
+      iconClassName="text-cyan-600 dark:text-cyan-400"
+      headerRight={
+        <div className="text-right shrink-0">
+          <p className="text-[11px] text-muted-foreground font-medium">Total Activities</p>
+          <p className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">{totalActions}</p>
+        </div>
+      }
     >
-      <Card className="bg-card rounded-2xl border-border/80 shadow-xs overflow-hidden group min-w-0 h-full flex flex-col flex-1 justify-between">
-        <CardHeader className="flex flex-row items-center justify-between p-5 pb-2">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-cyan-500/10 text-cyan-600 border border-cyan-500/20 flex items-center justify-center shrink-0 shadow-xs transition-transform duration-300 group-hover:scale-110">
-              <AppIcon name="activity" icon={Activity} size={18} className="text-cyan-600 dark:text-cyan-400" />
-            </div>
-            <div>
-              <CardTitle className="font-bold text-foreground text-base tracking-tight">Sales Activities</CardTitle>
-              <CardDescription className="text-muted-foreground text-xs mt-0.5">Meetings and tasks execution</CardDescription>
-            </div>
-          </div>
-          <div className="text-right shrink-0">
-            <p className="text-[11px] text-muted-foreground font-medium">Total Activities</p>
-            <p className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">{totalActions}</p>
-          </div>
-        </CardHeader>
-
-        <CardContent className="p-5 pt-3 flex flex-col justify-center space-y-4 min-w-0 flex-1">
-          <TooltipProvider delayDuration={150}>
-            {activities.map((act) => (
-              <Tooltip key={act.name}>
-                <TooltipTrigger asChild>
-                  <div className="group/row flex items-center justify-between gap-4 p-1.5 -mx-1.5 rounded-xl hover:bg-muted/40 transition-colors cursor-pointer select-none">
-                    <span className="text-xs font-medium text-foreground w-28 sm:w-32 shrink-0 truncate group-hover/row:text-primary transition-colors">
-                      {act.name}
-                    </span>
-                    <div className={`relative flex-1 h-2 rounded-full overflow-hidden ${act.trackBg}`}>
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${Math.min(Math.max(act.pct, act.value > 0 ? 8 : 0), 100)}%` }}
-                        transition={{ duration: 0.8, ease: "easeOut" }}
-                        className={`h-full rounded-full ${act.barBg} shadow-xs`}
-                      />
-                    </div>
-                    <span className="text-xs font-bold text-foreground w-6 text-right shrink-0">
-                      {act.value}
-                    </span>
+      <div className="flex flex-col justify-center space-y-4 h-full">
+        <TooltipProvider delayDuration={150}>
+          {activities.map((act) => (
+            <Tooltip key={act.name}>
+              <TooltipTrigger asChild>
+                <div className="group/row flex items-center justify-between gap-4 p-1.5 -mx-1.5 rounded-xl hover:bg-muted/40 transition-colors cursor-pointer select-none">
+                  <span className="text-xs font-medium text-foreground w-28 sm:w-32 shrink-0 truncate group-hover/row:text-primary transition-colors">
+                    {act.name}
+                  </span>
+                  <div className={`relative flex-1 h-2 rounded-full overflow-hidden ${act.trackBg}`}>
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.min(Math.max(act.pct, act.value > 0 ? 8 : 0), 100)}%` }}
+                      transition={{ duration: 0.8, ease: "easeOut" }}
+                      className={`h-full rounded-full ${act.barBg} shadow-xs`}
+                    />
                   </div>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="rounded-xl px-3 py-1.5 text-xs shadow-2xl">
-                  <span className="font-bold text-cyan-300">{act.name}:</span> {act.description}
-                </TooltipContent>
-              </Tooltip>
-            ))}
-          </TooltipProvider>
-        </CardContent>
-      </Card>
-    </div>
+                  <span className="text-xs font-bold text-foreground w-6 text-right shrink-0">
+                    {act.value}
+                  </span>
+                </div>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="rounded-xl px-3 py-1.5 text-xs shadow-2xl">
+                <span className="font-bold text-cyan-300">{act.name}:</span> {act.description}
+              </TooltipContent>
+            </Tooltip>
+          ))}
+        </TooltipProvider>
+      </div>
+    </ReportWidgetCard>
   );
 };
 
 export default React.memo(SalesActivities);
-
-
