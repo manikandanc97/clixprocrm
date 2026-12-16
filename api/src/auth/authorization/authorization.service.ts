@@ -547,8 +547,13 @@ export class AuthorizationService {
       return { id: 'NEVER_MATCH_UNAUTHENTICATED' };
     }
 
+    const isInvoice = entityType.toLowerCase() === 'invoice';
+    const unrestrictedWhere = isInvoice
+      ? { tenantId }
+      : { tenantId, deletedAt: null };
+
     if (userContext.isSuperAdmin || userContext.isOrgOwner) {
-      return { tenantId, deletedAt: null };
+      return unrestrictedWhere;
     }
 
     const roleName = (userContext.roleName || '')
@@ -560,7 +565,7 @@ export class AuthorizationService {
       roleName === 'SUPERADMIN' ||
       roleName === 'OWNER'
     ) {
-      return { tenantId, deletedAt: null };
+      return unrestrictedWhere;
     }
 
     const effectivePerms = await this.getEffectivePermissions(
@@ -588,10 +593,14 @@ export class AuthorizationService {
     const userId = userContext.userId;
     const action = normalizedReq.split(':')[2];
     const isQuotation = entityType.toLowerCase() === 'quotation';
+    const baseWhere = isInvoice ? { tenantId } : { tenantId, deletedAt: null };
     const buildOwnerOr = (ids: string | string[]) => {
       const matcher = Array.isArray(ids) ? { in: ids } : ids;
       if (isQuotation) {
         return [{ assignedToId: matcher }];
+      }
+      if (isInvoice) {
+        return [{ createdById: matcher }];
       }
       return [
         { assignedToId: matcher },
@@ -619,22 +628,22 @@ export class AuthorizationService {
 
     switch (highestScope) {
       case 'ORGANIZATION':
-        return { tenantId, deletedAt: null };
+        return baseWhere;
 
       case 'OWN':
         return {
-          tenantId,
-          deletedAt: null,
+          ...baseWhere,
           OR: [...buildOwnerOr(userId), ...sharedFilter],
         };
 
       case 'TEAM': {
         return {
-          tenantId,
-          deletedAt: null,
+          ...baseWhere,
           OR: [
             ...buildOwnerOr(userId),
-            ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : []),
+            ...(!isInvoice && teamIds.length > 0
+              ? [{ teamId: { in: teamIds } }]
+              : []),
             ...sharedFilter,
           ],
         };
@@ -644,8 +653,7 @@ export class AuthorizationService {
         const subIds = await this.getUserSubordinateIds(tenantId, userId);
         const allowedUserIds = [userId, ...subIds];
         return {
-          tenantId,
-          deletedAt: null,
+          ...baseWhere,
           OR: [...buildOwnerOr(allowedUserIds), ...sharedFilter],
         };
       }
@@ -653,16 +661,14 @@ export class AuthorizationService {
       case 'BRANCH': {
         if (!userContext.branchId) {
           return {
-            tenantId,
-            deletedAt: null,
+            ...baseWhere,
             OR: [...buildOwnerOr(userId), ...sharedFilter],
           };
         }
         return {
-          tenantId,
-          deletedAt: null,
+          ...baseWhere,
           OR: [
-            { branchId: userContext.branchId },
+            ...(!isInvoice ? [{ branchId: userContext.branchId }] : []),
             ...buildOwnerOr(userId),
             ...sharedFilter,
           ],
@@ -671,15 +677,13 @@ export class AuthorizationService {
 
       case 'SHARED':
         return {
-          tenantId,
-          deletedAt: null,
+          ...baseWhere,
           OR: [...buildOwnerOr(userId), ...sharedFilter],
         };
 
       default:
         return {
-          tenantId,
-          deletedAt: null,
+          ...baseWhere,
           OR: [...buildOwnerOr(userId), ...sharedFilter],
         };
     }

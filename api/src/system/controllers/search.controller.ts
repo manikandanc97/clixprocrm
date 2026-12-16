@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import { UserAuthContext } from '../../auth/authorization/authorization-types';
 import {
   checkRateLimit,
   getClientIp,
@@ -48,11 +49,18 @@ export class SearchController {
       RATE_LIMITS.SEARCH || { maxRequests: 100, windowMs: 60000 },
     );
 
-    const isEmployee = req.userRole?.name?.toUpperCase() === 'EMPLOYEE';
+    const userContext: UserAuthContext = {
+      userId: req.user?.id || req.user?.sub,
+      tenantId: req.tenantId,
+      isSuperAdmin: !!req.isSuperAdmin,
+      isOrgOwner: !!req.isOrgOwner,
+      roleName: req.userRole?.name,
+      roles: req.userRole ? [req.userRole] : [],
+      branchId: req.branchId || null,
+    };
     const data = await this.searchService.globalSearch(
       req.tenantId,
-      req.user.id,
-      isEmployee,
+      userContext,
       q?.trim() || '',
     );
     return { success: true, data };

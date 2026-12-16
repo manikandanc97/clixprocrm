@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module';
 import { AuditArchiveService } from '../common/audit/archive/audit-archive.service';
 import { AuditLoggerService } from '../common/audit/audit-logger.service';
 import { AuditDisasterRecoveryService } from '../common/audit/integrity/audit-dr.service';
@@ -10,6 +11,7 @@ import { AuditLogsService } from './services/audit-logs.service';
 import { SearchService } from './services/search.service';
 
 @Module({
+  imports: [AuthModule],
   controllers: [AuditLogsController, SearchController],
   providers: [
     AuditLogsService,

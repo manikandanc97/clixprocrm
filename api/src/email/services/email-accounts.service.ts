@@ -57,6 +57,7 @@ export class EmailAccountsService {
     // Shared mailbox / target user authorization
     let targetUserId: string | null = null;
     let isShared = !!dto.isShared;
+    let mustVerifyTargetMembership = false;
 
     if (isShared || (dto.userId === null && dto.isShared === true)) {
       if (!isTenantAdmin) {
@@ -74,6 +75,7 @@ export class EmailAccountsService {
       }
       targetUserId = dto.userId;
       isShared = false;
+      mustVerifyTargetMembership = true;
     } else {
       // Regular user creating personal account
       targetUserId = callerUserId;
@@ -97,6 +99,24 @@ export class EmailAccountsService {
     return this.prisma.withTenantContext(
       { tenantId, userId: callerUserId },
       async (tx) => {
+        if (mustVerifyTargetMembership && targetUserId) {
+          const targetMembership = await tx.tenantUser.findFirst({
+            where: {
+              tenantId,
+              userId: targetUserId,
+              status: 'ACTIVE',
+              user: { status: 'ACTIVE', deletedAt: null },
+            },
+            select: { id: true },
+          });
+
+          if (!targetMembership) {
+            throw new NotFoundException(
+              'Target user not found in organization or access denied',
+            );
+          }
+        }
+
         // Check for active duplicate in this tenant
         const existing = await tx.emailAccount.findFirst({
           where: {

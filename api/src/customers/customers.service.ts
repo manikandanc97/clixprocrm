@@ -35,41 +35,41 @@ export class CustomersService {
           emailHash,
         };
 
-        const [customers, total] = await Promise.all([
-          this.prisma.withTenantContext({ tenantId }, (tx) =>
-            tx.customer.findMany({
-              where: emailWhere,
-              orderBy: { createdAt: 'desc' },
-              skip,
-              take: limit,
-              select: {
-                id: true,
-                tenantId: true,
-                assignedToId: true,
-                name: true,
-                company: true,
-                email: true,
-                status: true,
-                revenue: true,
-                lastContactAt: true,
-                createdAt: true,
-                updatedAt: true,
-                leadId: true,
-                companyId: true,
-                _count: {
-                  select: { deals: { where: { status: { not: 'LOST' } } } },
+        const [customers, total] = await this.prisma.withTenantContext(
+          { tenantId },
+          (tx) =>
+            Promise.all([
+              tx.customer.findMany({
+                where: emailWhere,
+                orderBy: { createdAt: 'desc' },
+                skip,
+                take: limit,
+                select: {
+                  id: true,
+                  tenantId: true,
+                  assignedToId: true,
+                  name: true,
+                  company: true,
+                  email: true,
+                  status: true,
+                  revenue: true,
+                  lastContactAt: true,
+                  createdAt: true,
+                  updatedAt: true,
+                  leadId: true,
+                  companyId: true,
+                  _count: {
+                    select: { deals: { where: { status: { not: 'LOST' } } } },
+                  },
+                  deals: {
+                    where: { stage: { not: 'LOST' } },
+                    select: { value: true, stage: true },
+                  },
                 },
-                deals: {
-                  where: { stage: { not: 'LOST' } },
-                  select: { value: true, stage: true },
-                },
-              },
-            }),
-          ),
-          this.prisma.withTenantContext({ tenantId }, (tx) =>
-            tx.customer.count({ where: emailWhere }),
-          ),
-        ]);
+              }),
+              tx.customer.count({ where: emailWhere }),
+            ]),
+        );
 
         if (total > 0) {
           const mappedCustomers = customers.map((c) => {
@@ -216,41 +216,41 @@ export class CustomersService {
     }
 
     // Fast path: Server-side pagination without search query
-    const [customers, total] = await Promise.all([
-      this.prisma.withTenantContext({ tenantId }, (tx) =>
-        tx.customer.findMany({
-          where,
-          orderBy: { createdAt: 'desc' },
-          skip,
-          take: limit,
-          select: {
-            id: true,
-            tenantId: true,
-            assignedToId: true,
-            name: true,
-            company: true,
-            email: true,
-            status: true,
-            revenue: true,
-            lastContactAt: true,
-            createdAt: true,
-            updatedAt: true,
-            leadId: true,
-            companyId: true,
-            _count: {
-              select: { deals: { where: { status: { not: 'LOST' } } } },
+    const [customers, total] = await this.prisma.withTenantContext(
+      { tenantId },
+      (tx) =>
+        Promise.all([
+          tx.customer.findMany({
+            where,
+            orderBy: { createdAt: 'desc' },
+            skip,
+            take: limit,
+            select: {
+              id: true,
+              tenantId: true,
+              assignedToId: true,
+              name: true,
+              company: true,
+              email: true,
+              status: true,
+              revenue: true,
+              lastContactAt: true,
+              createdAt: true,
+              updatedAt: true,
+              leadId: true,
+              companyId: true,
+              _count: {
+                select: { deals: { where: { status: { not: 'LOST' } } } },
+              },
+              deals: {
+                where: { stage: { not: 'LOST' } },
+                select: { value: true, stage: true },
+              },
             },
-            deals: {
-              where: { stage: { not: 'LOST' } },
-              select: { value: true, stage: true },
-            },
-          },
-        }),
-      ),
-      this.prisma.withTenantContext({ tenantId }, (tx) =>
-        tx.customer.count({ where }),
-      ),
-    ]);
+          }),
+          tx.customer.count({ where }),
+        ]),
+    );
 
     const mappedCustomers = customers.map((c) => {
       const dealsRevenue = (c.deals || []).reduce(

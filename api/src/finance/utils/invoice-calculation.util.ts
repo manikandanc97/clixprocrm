@@ -26,7 +26,7 @@ export interface InvoiceCalculationInput {
     quantity: number | string | Decimal;
     unit?: string | null;
     unitPrice: number | string | Decimal;
-    discountType?: 'PERCENTAGE' | 'FIXED' | string | null;
+    discountType?: string | null;
     discountValue?: number | string | Decimal | null;
     taxRate?: number | string | Decimal | null;
     sortOrder?: number;
@@ -59,21 +59,41 @@ export interface InvoiceCalculationResult {
  */
 export function roundTo2(value: number): number {
   if (isNaN(value) || !isFinite(value)) return 0;
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  return new Decimal(value.toString())
+    .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+    .toNumber();
+}
+
+function toDecimal(
+  value: number | string | Decimal | null | undefined,
+  fallback = 0,
+): Decimal {
+  try {
+    return new Decimal(value ?? fallback);
+  } catch {
+    return new Decimal(fallback);
+  }
+}
+
+function roundMoney(value: Decimal): Decimal {
+  return value.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 }
 
 /**
  * Safe numeric conversion helper for Decimal, string, and number inputs.
  */
-export function toSafeNumber(val: any, fallback = 0): number {
+export function toSafeNumber(val: unknown, fallback = 0): number {
   if (val === null || val === undefined) return fallback;
   if (typeof val === 'number') return isNaN(val) ? fallback : val;
   if (typeof val === 'string') {
     const parsed = parseFloat(val);
     return isNaN(parsed) ? fallback : parsed;
   }
-  if (typeof val === 'object' && typeof val.toNumber === 'function') {
-    return val.toNumber();
+  if (typeof val === 'object' && val !== null && 'toNumber' in val) {
+    const decimalLike = val as { toNumber?: unknown };
+    if (typeof decimalLike.toNumber === 'function') {
+      return (decimalLike.toNumber as () => number)();
+    }
   }
   const num = Number(val);
   return isNaN(num) ? fallback : num;
@@ -88,55 +108,59 @@ export function calculateInvoiceTotals(
   input: InvoiceCalculationInput,
 ): InvoiceCalculationResult {
   const calculatedItems: CalculatedInvoiceItem[] = [];
-  let itemsGrossSubtotal = 0;
-  let itemsDiscountTotal = 0;
-  let itemsTaxableSubtotal = 0;
-  let totalCalculatedTax = 0;
+  let itemsGrossSubtotal = new Decimal(0);
+  let itemsDiscountTotal = new Decimal(0);
+  let itemsTaxableSubtotal = new Decimal(0);
+  let totalCalculatedTax = new Decimal(0);
 
   const rawItems = input.items || [];
 
   for (let i = 0; i < rawItems.length; i++) {
     const item = rawItems[i];
-    const qty = Math.max(0, toSafeNumber(item.quantity, 1));
-    const rate = Math.max(0, toSafeNumber(item.unitPrice, 0));
+    const qty = Decimal.max(0, toDecimal(item.quantity, 1));
+    const rate = Decimal.max(0, toDecimal(item.unitPrice));
     const discType =
       item.discountType === 'PERCENTAGE' || item.discountType === 'FIXED'
         ? item.discountType
         : null;
-    const discVal = Math.max(0, toSafeNumber(item.discountValue, 0));
-    const taxRate = Math.max(0, toSafeNumber(item.taxRate, 0));
+    const discVal = Decimal.max(0, toDecimal(item.discountValue));
+    const taxRate = Decimal.max(0, toDecimal(item.taxRate));
 
-    const lineGross = roundTo2(qty * rate);
-    let itemDiscAmt = 0;
+    const lineGross = roundMoney(qty.times(rate));
+    let itemDiscAmt = new Decimal(0);
     if (discType === 'PERCENTAGE') {
-      itemDiscAmt = roundTo2(lineGross * (Math.min(100, discVal) / 100));
+      itemDiscAmt = roundMoney(
+        lineGross.times(Decimal.min(100, discVal)).dividedBy(100),
+      );
     } else if (discType === 'FIXED') {
-      itemDiscAmt = roundTo2(Math.min(lineGross, discVal));
+      itemDiscAmt = roundMoney(Decimal.min(lineGross, discVal));
     }
 
-    const lineTaxable = roundTo2(Math.max(0, lineGross - itemDiscAmt));
-    const lineTax = roundTo2(lineTaxable * (taxRate / 100));
-    const lineTotal = roundTo2(lineTaxable + lineTax);
+    const lineTaxable = roundMoney(
+      Decimal.max(0, lineGross.minus(itemDiscAmt)),
+    );
+    const lineTax = roundMoney(lineTaxable.times(taxRate).dividedBy(100));
+    const lineTotal = roundMoney(lineTaxable.plus(lineTax));
 
-    itemsGrossSubtotal += lineGross;
-    itemsDiscountTotal += itemDiscAmt;
-    itemsTaxableSubtotal += lineTaxable;
-    totalCalculatedTax += lineTax;
+    itemsGrossSubtotal = itemsGrossSubtotal.plus(lineGross);
+    itemsDiscountTotal = itemsDiscountTotal.plus(itemDiscAmt);
+    itemsTaxableSubtotal = itemsTaxableSubtotal.plus(lineTaxable);
+    totalCalculatedTax = totalCalculatedTax.plus(lineTax);
 
     calculatedItems.push({
       id: item.id,
       productId: item.productId || null,
       name: item.name || `Item ${i + 1}`,
       description: item.description || null,
-      quantity: qty,
+      quantity: qty.toNumber(),
       unit: item.unit || 'unit',
-      unitPrice: rate,
+      unitPrice: rate.toNumber(),
       discountType: discType,
-      discountValue: discVal,
-      discountAmount: itemDiscAmt,
-      taxRate: taxRate,
-      taxAmount: lineTax,
-      lineTotal: lineTotal,
+      discountValue: discVal.toNumber(),
+      discountAmount: itemDiscAmt.toNumber(),
+      taxRate: taxRate.toNumber(),
+      taxAmount: lineTax.toNumber(),
+      lineTotal: lineTotal.toNumber(),
       sortOrder: item.sortOrder ?? i,
     });
   }
@@ -147,60 +171,62 @@ export function calculateInvoiceTotals(
     input.invoiceDiscountType === 'FIXED'
       ? input.invoiceDiscountType
       : null;
-  const invDiscVal = Math.max(0, toSafeNumber(input.invoiceDiscountValue, 0));
-  let invDiscAmt = 0;
+  const invDiscVal = Decimal.max(0, toDecimal(input.invoiceDiscountValue));
+  let invDiscAmt = new Decimal(0);
   if (invDiscType === 'PERCENTAGE') {
-    invDiscAmt = roundTo2(
-      itemsTaxableSubtotal * (Math.min(100, invDiscVal) / 100),
+    invDiscAmt = roundMoney(
+      itemsTaxableSubtotal.times(Decimal.min(100, invDiscVal)).dividedBy(100),
     );
   } else if (invDiscType === 'FIXED') {
-    invDiscAmt = roundTo2(Math.min(itemsTaxableSubtotal, invDiscVal));
+    invDiscAmt = roundMoney(Decimal.min(itemsTaxableSubtotal, invDiscVal));
   }
 
-  const finalTaxableAmount = roundTo2(
-    Math.max(0, itemsTaxableSubtotal - invDiscAmt),
+  const finalTaxableAmount = roundMoney(
+    Decimal.max(0, itemsTaxableSubtotal.minus(invDiscAmt)),
   );
 
   // Determine CGST + SGST vs IGST
-  let cgst = 0;
-  let sgst = 0;
-  let igst = 0;
+  let cgst = new Decimal(0);
+  let sgst = new Decimal(0);
+  let igst = new Decimal(0);
 
   if (input.isInterState) {
-    igst = roundTo2(totalCalculatedTax);
-    cgst = 0;
-    sgst = 0;
+    igst = roundMoney(totalCalculatedTax);
   } else {
     // Intra-state splits tax equally between CGST and SGST
-    cgst = roundTo2(totalCalculatedTax / 2);
-    sgst = roundTo2(totalCalculatedTax - cgst);
-    igst = 0;
+    cgst = roundMoney(totalCalculatedTax.dividedBy(2));
+    sgst = roundMoney(totalCalculatedTax.minus(cgst));
   }
 
-  const otherTax = 0;
-  const rawGrandTotal = roundTo2(
-    finalTaxableAmount + cgst + sgst + igst + otherTax,
+  const otherTax = new Decimal(0);
+  const rawGrandTotal = roundMoney(
+    finalTaxableAmount.plus(cgst).plus(sgst).plus(igst).plus(otherTax),
   );
-  const roundedGrandTotal = Math.round(rawGrandTotal);
-  const roundOff = roundTo2(roundedGrandTotal - rawGrandTotal);
+  const roundedGrandTotal = rawGrandTotal.toDecimalPlaces(
+    0,
+    Decimal.ROUND_HALF_UP,
+  );
+  const roundOff = roundMoney(roundedGrandTotal.minus(rawGrandTotal));
 
-  const paidAmount = roundTo2(Math.max(0, toSafeNumber(input.paidAmount, 0)));
-  const balanceAmount = roundTo2(Math.max(0, roundedGrandTotal - paidAmount));
+  const paidAmount = roundMoney(Decimal.max(0, toDecimal(input.paidAmount)));
+  const balanceAmount = roundMoney(
+    Decimal.max(0, roundedGrandTotal.minus(paidAmount)),
+  );
 
   return {
     items: calculatedItems,
-    subtotal: roundTo2(itemsGrossSubtotal),
+    subtotal: roundMoney(itemsGrossSubtotal).toNumber(),
     discountType: invDiscType,
-    discountValue: invDiscVal,
-    discountAmount: roundTo2(itemsDiscountTotal + invDiscAmt),
-    taxableAmount: finalTaxableAmount,
-    cgstAmount: cgst,
-    sgstAmount: sgst,
-    igstAmount: igst,
-    otherTaxAmount: otherTax,
-    roundOff: roundOff,
-    totalAmount: roundedGrandTotal,
-    paidAmount: paidAmount,
-    balanceAmount: balanceAmount,
+    discountValue: invDiscVal.toNumber(),
+    discountAmount: roundMoney(itemsDiscountTotal.plus(invDiscAmt)).toNumber(),
+    taxableAmount: finalTaxableAmount.toNumber(),
+    cgstAmount: cgst.toNumber(),
+    sgstAmount: sgst.toNumber(),
+    igstAmount: igst.toNumber(),
+    otherTaxAmount: otherTax.toNumber(),
+    roundOff: roundOff.toNumber(),
+    totalAmount: roundedGrandTotal.toNumber(),
+    paidAmount: paidAmount.toNumber(),
+    balanceAmount: balanceAmount.toNumber(),
   };
 }

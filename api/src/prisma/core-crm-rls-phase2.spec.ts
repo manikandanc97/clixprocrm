@@ -487,7 +487,13 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
             create: jest.fn().mockResolvedValue({ id: 'al-1' }),
           },
           company: {
-            findFirst: jest.fn().mockResolvedValue(null),
+            findFirst: jest
+              .fn()
+              .mockImplementation(({ where }) =>
+                where?.id && currentTenant === 'tenant-a'
+                  ? Promise.resolve({ id: where.id, tenantId: currentTenant })
+                  : Promise.resolve(null),
+              ),
             create: jest.fn().mockResolvedValue({ id: 'comp-1' }),
           },
           tenantInvoiceSettings: {
@@ -707,9 +713,9 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
         'SALES',
       );
       expect(emp).toBeDefined();
-      expect(
-        executedSqlConfigs.some((c) => c.tenant === 'tenant-a'),
-      ).toBe(true);
+      expect(executedSqlConfigs.some((c) => c.tenant === 'tenant-a')).toBe(
+        true,
+      );
 
       const role = await rolesService.createRole(
         'tenant-a',

@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { UserAuthContext } from '../../auth/authorization/authorization-types';
+import { AuthorizationService } from '../../auth/authorization/authorization.service';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -7,25 +9,56 @@ export class SearchService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly enc: EncryptionService,
+    private readonly authorization: AuthorizationService,
   ) {}
 
   async globalSearch(
     tenantId: string,
-    userId: string,
-    isEmployee: boolean,
+    userContext: UserAuthContext,
     query: string,
   ) {
     if (!query || query.length < 2) {
       return [];
     }
 
-    const employeeFilter = isEmployee ? { ownerId: userId } : {};
+    if (!this.authorization) {
+      throw new ForbiddenException('Authorization service unavailable');
+    }
+
+    const [leadScope, customerScope, companyScope, dealScope, taskScope] =
+      await Promise.all([
+        this.authorization.buildScopeWhereClause(
+          userContext,
+          'crm:leads:view',
+          'lead',
+        ),
+        this.authorization.buildScopeWhereClause(
+          userContext,
+          'crm:customers:view',
+          'customer',
+        ),
+        this.authorization.buildScopeWhereClause(
+          userContext,
+          'crm:companies:view',
+          'company',
+        ),
+        this.authorization.buildScopeWhereClause(
+          userContext,
+          'crm:deals:view',
+          'deal',
+        ),
+        this.authorization.buildScopeWhereClause(
+          userContext,
+          'crm:tasks:view',
+          'task',
+        ),
+      ]);
 
     const [leads, customers, companies, deals, tasks] = await Promise.all([
       // Leads
       this.prisma.withTenantContext({ tenantId }, (tx) =>
         tx.lead.findMany({
-          where: { tenantId, deletedAt: null, ...employeeFilter },
+          where: leadScope,
           take: 20,
           select: { id: true, name: true, email: true, company: true },
         }),
@@ -33,7 +66,7 @@ export class SearchService {
       // Customers
       this.prisma.withTenantContext({ tenantId }, (tx) =>
         tx.customer.findMany({
-          where: { tenantId, deletedAt: null, ...employeeFilter },
+          where: customerScope,
           take: 20,
           select: { id: true, name: true, email: true, company: true },
         }),
@@ -41,7 +74,7 @@ export class SearchService {
       // Companies
       this.prisma.withTenantContext({ tenantId }, (tx) =>
         tx.company.findMany({
-          where: { tenantId, deletedAt: null, ...employeeFilter },
+          where: companyScope,
           take: 20,
           select: { id: true, name: true, email: true },
         }),
@@ -50,10 +83,8 @@ export class SearchService {
       this.prisma.withTenantContext({ tenantId }, (tx) =>
         tx.deal.findMany({
           where: {
-            tenantId,
-            deletedAt: null,
-            OR: [{ name: { contains: query, mode: 'insensitive' } }],
-            ...employeeFilter,
+            ...dealScope,
+            AND: [{ name: { contains: query, mode: 'insensitive' } }],
           },
           take: 10,
           select: { id: true, name: true, value: true },
@@ -63,9 +94,8 @@ export class SearchService {
       this.prisma.withTenantContext({ tenantId }, (tx) =>
         tx.task.findMany({
           where: {
-            tenantId,
-            deletedAt: null,
-            OR: [{ title: { contains: query, mode: 'insensitive' } }],
+            ...taskScope,
+            AND: [{ title: { contains: query, mode: 'insensitive' } }],
           },
           take: 30,
           select: {
@@ -78,12 +108,6 @@ export class SearchService {
         }),
       ),
     ]);
-
-    const filteredTasks = isEmployee
-      ? tasks.filter(
-          (t) => t.assignedToId === userId || t.createdById === userId,
-        )
-      : tasks;
 
     const lowerQ = query.toLowerCase();
 
@@ -159,7 +183,7 @@ export class SearchService {
         type: 'Deal',
         url: `/pipeline`,
       })),
-      ...filteredTasks.map((t) => ({
+      ...tasks.map((t) => ({
         id: t.id,
         title: t.title,
         subtitle: t.priority || 'Task',

@@ -34,24 +34,37 @@ export class PrismaService
   constructor(
     @Optional() private readonly tenantContext?: TenantContextService,
   ) {
+    const enableQueryEvents =
+      process.env.PRISMA_LOG_QUERIES === 'true' ||
+      process.env.NODE_ENV !== 'production';
+    const logConfig: Prisma.LogDefinition[] = [
+      { emit: 'stdout', level: 'error' },
+      { emit: 'stdout', level: 'warn' },
+    ];
+    if (process.env.NODE_ENV !== 'production') {
+      logConfig.push({ emit: 'stdout', level: 'info' });
+    }
+    if (enableQueryEvents) {
+      logConfig.unshift({ emit: 'event', level: 'query' });
+    }
     super({
-      log: [
-        { emit: 'event', level: 'query' },
-        { emit: 'stdout', level: 'error' },
-        { emit: 'stdout', level: 'info' },
-        { emit: 'stdout', level: 'warn' },
-      ],
+      log: logConfig,
     });
   }
 
   async onModuleInit() {
-    // @ts-ignore - Prisma event typing workaround
-    this.$on('query', (e: any) => {
-      if (e.duration > 100) {
-        // Only log slow queries to avoid spam
-        this.logger.warn(`Slow Query [${e.duration}ms]: ${e.query}`);
-      }
-    });
+    if (
+      process.env.PRISMA_LOG_QUERIES === 'true' ||
+      process.env.NODE_ENV !== 'production'
+    ) {
+      // @ts-ignore - Prisma event typing workaround
+      this.$on('query', (e: any) => {
+        if (e.duration > 100) {
+          // Only log slow queries to avoid spam (never log query params)
+          this.logger.warn(`Slow Query [${e.duration}ms]: ${e.query}`);
+        }
+      });
+    }
 
     this.readyPromise = this.connectWithRetry();
     await this.readyPromise;

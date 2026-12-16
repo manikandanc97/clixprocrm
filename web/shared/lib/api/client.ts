@@ -33,17 +33,52 @@ const client = axios.create({
 
 // ─── In-Memory Auth Session Cache ───────────────────────────────────────────
 let cachedAccessToken: string | null = null;
+let cachedSessionIdentity: string | null = null;
 let sessionInitPromise: Promise<string | null> | null = null;
 let isAuthListenerInitialized = false;
+let authSessionEpoch = 0;
 
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
 
+function extractJwtSubjectHint(token: string | null): string | null {
+  if (!token) return null;
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded)) as { sub?: unknown };
+    return typeof payload.sub === "string" && payload.sub ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
 export function setCachedAccessToken(token: string | null): void {
+  if (!token) {
+    clearCachedAccessToken();
+    return;
+  }
+  const nextIdentity = extractJwtSubjectHint(token);
+  const identityChanged =
+    cachedSessionIdentity !== null &&
+    nextIdentity !== null &&
+    cachedSessionIdentity !== nextIdentity;
+
+  if (identityChanged) {
+    authSessionEpoch += 1;
+    inFlightGetRequests.clear();
+  }
   cachedAccessToken = token;
+  if (nextIdentity) {
+    cachedSessionIdentity = nextIdentity;
+  }
 }
 
 export function clearCachedAccessToken(): void {
   cachedAccessToken = null;
+  cachedSessionIdentity = null;
+  authSessionEpoch += 1;
   inFlightGetRequests.clear();
 }
 
@@ -97,11 +132,11 @@ function ensureAuthListener(): void {
     const supabase = createClient();
     supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT") {
-        cachedAccessToken = null;
+        clearCachedAccessToken();
       } else if (session?.access_token) {
-        cachedAccessToken = session.access_token;
+        setCachedAccessToken(session.access_token);
       } else {
-        cachedAccessToken = null;
+        clearCachedAccessToken();
       }
     });
   } catch {
@@ -281,15 +316,25 @@ client.get = function <T = unknown, R = AxiosResponse<T>, D = unknown>(
     return originalGet<T, R, D>(url, config) as Promise<R>;
   }
 
+  const requestEpoch = authSessionEpoch;
   const currency = localStorage.getItem("orbit_currency") || "INR";
   const paramKey = config?.params ? JSON.stringify(config.params) : "";
-  const dedupeKey = `GET:${url}:${currency}:${paramKey}`;
+  const dedupeKey = `GET:${requestEpoch}:${url}:${currency}:${paramKey}`;
 
   if (inFlightGetRequests.has(dedupeKey)) {
     return inFlightGetRequests.get(dedupeKey) as Promise<R>;
   }
 
-  const fetchPromise = originalGet<T, R, D>(url, config) as Promise<R>;
+  const fetchPromise = (originalGet<T, R, D>(url, config) as Promise<R>).then(
+    (response) => {
+      if (requestEpoch !== authSessionEpoch) {
+        return Promise.reject(
+          new Error("Session changed while request was in flight")
+        );
+      }
+      return response;
+    }
+  );
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const fallbackTimeout = new Promise<R>((_, reject) => {
     timeoutId = setTimeout(() => reject(new Error("Axios request deduplication timeout")), 25000);
@@ -299,7 +344,9 @@ client.get = function <T = unknown, R = AxiosResponse<T>, D = unknown>(
     if (timeoutId !== undefined) {
       clearTimeout(timeoutId);
     }
-    inFlightGetRequests.delete(dedupeKey);
+    if (inFlightGetRequests.get(dedupeKey) === promise) {
+      inFlightGetRequests.delete(dedupeKey);
+    }
   });
 
   inFlightGetRequests.set(dedupeKey, promise);

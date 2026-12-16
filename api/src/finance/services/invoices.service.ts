@@ -1,10 +1,17 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import {
+  RecordAccessContext,
+  UserAuthContext,
+} from '../../auth/authorization/authorization-types';
+import { AuthorizationService } from '../../auth/authorization/authorization.service';
 import {
   formatCurrency,
   toNumber,
@@ -18,7 +25,18 @@ import {
 } from '../dto/enterprise-invoice.dto';
 import { calculateInvoiceTotals } from '../utils/invoice-calculation.util';
 import {
-  calculateInvoiceSummaryStats,
+  INVOICE_LIST_SELECT,
+  InvoiceListFilterOptions,
+  buildInvoiceListWhere,
+  fetchInvoiceListStats,
+  formatInvoiceStatsSummary,
+} from '../utils/invoice-query.helper';
+import {
+  InvoiceTenantRelationInput,
+  allocateInvoiceNumber,
+  assertRelatedRecordsBelongToTenant,
+} from '../utils/invoice-relations.helper';
+import {
   checkIsInvoiceOverdue,
   mapInvoiceRecordToDto,
 } from '../utils/invoice-stats.util';
@@ -33,46 +51,52 @@ export class InvoicesService {
     private readonly prisma: PrismaService,
     private readonly pdfService: InvoicePdfService,
     private readonly emailService: InvoiceEmailService,
+    @Optional() private readonly authService?: AuthorizationService,
   ) {}
+
+  private toRecordContext(invoice: any): RecordAccessContext {
+    return {
+      id: invoice.id,
+      tenantId: invoice.tenantId,
+      createdById: invoice.createdById ?? null,
+      resourceType: 'invoice',
+    };
+  }
+
+  private async authorizeAction(
+    userContext: UserAuthContext | undefined,
+    permission: string,
+    invoice?: any,
+  ): Promise<void> {
+    if (!userContext) return;
+    if (!this.authService) {
+      throw new ForbiddenException('Authorization service unavailable');
+    }
+    await this.authService.authorize(
+      userContext,
+      permission,
+      invoice ? this.toRecordContext(invoice) : undefined,
+    );
+  }
 
   private async getTenantCurrency(tenantId: string): Promise<string> {
     return getCachedTenantCurrency(this.prisma, tenantId);
   }
 
-  /**
-   * Concurrency-safe sequential invoice number allocation with organization prefix.
-   */
-  /**
-   * Concurrency-safe sequential invoice number allocation with organization prefix.
-   * Atomically increments the per-tenant invoice counter without holding unneeded read locks.
-   */
+  private async assertRelatedRecordsBelongToTenant(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    relations: InvoiceTenantRelationInput,
+  ): Promise<void> {
+    return assertRelatedRecordsBelongToTenant(tx, tenantId, relations);
+  }
+
   private async allocateInvoiceNumber(
     tenantId: string,
     tx: Prisma.TransactionClient,
     prefixOverride?: string,
   ): Promise<string> {
-    let prefix = prefixOverride?.trim();
-    if (!prefix) {
-      const settings = await tx.tenantInvoiceSettings.findUnique({
-        where: { tenantId },
-        select: { invoicePrefix: true },
-      });
-      prefix = settings?.invoicePrefix?.trim() || 'INV';
-    }
-
-    const year = new Date().getFullYear();
-
-    // Increment counter atomically with row-level lock
-    const result = await tx.$queryRaw<Array<{ current: number }>>`
-      INSERT INTO "InvoiceCounter" ("id", "tenantId", "current")
-      VALUES (gen_random_uuid()::text, ${tenantId}, 1)
-      ON CONFLICT ("tenantId")
-      DO UPDATE SET "current" = "InvoiceCounter"."current" + 1
-      RETURNING "current"
-    `;
-
-    const seq = result[0].current;
-    return `${prefix}-${year}-${String(seq).padStart(6, '0')}`;
+    return allocateInvoiceNumber(tenantId, tx, prefixOverride);
   }
 
   /**
@@ -90,7 +114,9 @@ export class InvoicesService {
     tenantId: string,
     userId: string,
     data: CreateInvoiceDto,
+    userContext?: UserAuthContext,
   ) {
+    await this.authorizeAction(userContext, 'crm:invoices:create');
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const customerId = data.customerId || null;
       let companyId = data.companyId || null;
@@ -116,6 +142,14 @@ export class InvoicesService {
       if (customer?.companyId && !companyId) {
         companyId = customer.companyId;
       }
+
+      await this.assertRelatedRecordsBelongToTenant(tx, tenantId, {
+        customerId,
+        companyId,
+        dealId: data.dealId,
+        quotationId: data.quotationId,
+        productIds: data.items?.map((item) => item.productId),
+      });
 
       const isInterState = Boolean(
         settings?.state &&
@@ -292,6 +326,7 @@ export class InvoicesService {
     id: string,
     userId: string,
     data: UpdateInvoiceDto,
+    userContext?: UserAuthContext,
   ) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const existing = await tx.invoice.findFirst({
@@ -301,11 +336,21 @@ export class InvoicesService {
 
       if (!existing) throw new NotFoundException('Invoice not found');
 
+      await this.authorizeAction(userContext, 'crm:invoices:edit', existing);
+
       if (existing.status === 'PAID') {
         throw new BadRequestException(
           'Cannot modify an invoice that is already fully PAID.',
         );
       }
+
+      await this.assertRelatedRecordsBelongToTenant(tx, tenantId, {
+        customerId: data.customerId,
+        companyId: data.companyId,
+        dealId: data.dealId,
+        quotationId: data.quotationId,
+        productIds: data.items?.map((item) => item.productId),
+      });
 
       // If items provided, recalculate server totals
       let calcUpdate: any = {};
@@ -428,121 +473,47 @@ export class InvoicesService {
     tenantId: string,
     page = 1,
     limit = 20,
-    options?: {
-      search?: string;
-      status?: string;
-      customerId?: string;
-      companyId?: string;
-      dealId?: string;
-      dateFrom?: string;
-      dateTo?: string;
-    },
+    options?: InvoiceListFilterOptions,
+    userContext?: UserAuthContext,
   ) {
+    await this.authorizeAction(userContext, 'crm:invoices:view');
+    const scopeWhere: Prisma.InvoiceWhereInput = userContext
+      ? await this.authService!.buildScopeWhereClause(
+          userContext,
+          'crm:invoices:view',
+          'invoice',
+        )
+      : { tenantId };
+
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       page = Math.max(1, page);
       limit = Math.max(1, Math.min(limit, 1000));
       const skip = (page - 1) * limit;
 
-      const where: Prisma.InvoiceWhereInput = { tenantId };
+      const where = buildInvoiceListWhere(scopeWhere, options);
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
 
-      if (options?.status && options.status.toUpperCase() !== 'ALL') {
-        const st = options.status.toUpperCase();
-        if (st === 'OVERDUE') {
-          where.dueDate = { lt: new Date() };
-          where.balanceAmount = { gt: 0 };
-          where.status = { notIn: ['PAID', 'CANCELLED', 'VOID', 'REFUNDED'] };
-        } else {
-          where.status = st;
-        }
-      }
-
-      if (options?.customerId) where.customerId = options.customerId;
-      if (options?.companyId) where.companyId = options.companyId;
-      if (options?.dealId) where.dealId = options.dealId;
-
-      if (options?.dateFrom || options?.dateTo) {
-        where.invoiceDate = {
-          ...(options.dateFrom && { gte: new Date(options.dateFrom) }),
-          ...(options.dateTo && { lte: new Date(options.dateTo) }),
-        };
-      }
-
-      if (options?.search) {
-        const q = options.search.trim();
-        where.OR = [
-          { invoiceNumber: { contains: q, mode: 'insensitive' } },
-          { customer: { name: { contains: q, mode: 'insensitive' } } },
-          { company: { name: { contains: q, mode: 'insensitive' } } },
-          { notes: { contains: q, mode: 'insensitive' } },
-        ];
-      }
-
-      const [invoices, total, currency] = await Promise.all([
+      const [invoices, total, currency, statsRows] = await Promise.all([
         tx.invoice.findMany({
           where,
           orderBy: { createdAt: 'desc' },
           skip,
           take: limit,
-          select: {
-            id: true,
-            tenantId: true,
-            customerId: true,
-            companyId: true,
-            dealId: true,
-            quotationId: true,
-            invoiceNumber: true,
-            invoiceDate: true,
-            dueDate: true,
-            currency: true,
-            paymentTerms: true,
-            status: true,
-            amount: true,
-            subtotal: true,
-            discountAmount: true,
-            taxableAmount: true,
-            cgstAmount: true,
-            sgstAmount: true,
-            igstAmount: true,
-            roundOff: true,
-            totalAmount: true,
-            paidAmount: true,
-            balanceAmount: true,
-            notes: true,
-            createdAt: true,
-            updatedAt: true,
-            customer: {
-              select: { id: true, name: true, company: true, email: true },
-            },
-            company: { select: { id: true, name: true } },
-            deal: { select: { id: true, name: true, value: true } },
-            payments: {
-              select: {
-                id: true,
-                amount: true,
-                paymentDate: true,
-                paymentMethod: true,
-                status: true,
-              },
-            },
-          },
+          select: INVOICE_LIST_SELECT,
         }),
         tx.invoice.count({ where }),
         this.getTenantCurrency(tenantId),
+        fetchInvoiceListStats(
+          tx,
+          tenantId,
+          scopeWhere,
+          Boolean(userContext),
+          todayStart,
+        ),
       ]);
 
-      // Calculate aggregated metrics for organization
-      const allStats = await tx.invoice.findMany({
-        where: { tenantId },
-        select: {
-          totalAmount: true,
-          paidAmount: true,
-          balanceAmount: true,
-          status: true,
-          dueDate: true,
-        },
-      });
-
-      const stats = calculateInvoiceSummaryStats(allStats, currency);
+      const stats = formatInvoiceStatsSummary(statsRows[0], currency);
 
       return {
         stats,
@@ -560,7 +531,12 @@ export class InvoicesService {
     });
   }
 
-  async getInvoiceById(tenantId: string, id: string) {
+  async getInvoiceById(
+    tenantId: string,
+    id: string,
+    userContext?: UserAuthContext,
+  ) {
+    await this.authorizeAction(userContext, 'crm:invoices:view');
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id, tenantId },
@@ -576,6 +552,8 @@ export class InvoicesService {
       });
 
       if (!invoice) return null;
+
+      await this.authorizeAction(userContext, 'crm:invoices:view', invoice);
 
       const currency = invoice.currency || 'INR';
       const tot = toNumber(invoice.totalAmount || invoice.amount);
@@ -633,8 +611,12 @@ export class InvoicesService {
     });
   }
 
-  async generateInvoicePdf(tenantId: string, id: string): Promise<string> {
-    const invoice = await this.getInvoiceById(tenantId, id);
+  async generateInvoicePdf(
+    tenantId: string,
+    id: string,
+    userContext?: UserAuthContext,
+  ): Promise<string> {
+    const invoice = await this.getInvoiceById(tenantId, id, userContext);
     if (!invoice) throw new NotFoundException('Invoice not found');
 
     const [settings, tenant] = await Promise.all([
@@ -695,11 +677,19 @@ export class InvoicesService {
     id: string,
     userId: string,
     dto?: SendInvoiceEmailDto,
+    userContext?: UserAuthContext,
   ) {
+    const invoice = await this.getInvoiceById(tenantId, id, userContext);
+    if (!invoice) throw new NotFoundException('Invoice not found');
     return this.emailService.sendInvoiceEmail(tenantId, id, userId, dto);
   }
 
-  async deleteInvoice(tenantId: string, id: string, userId: string) {
+  async deleteInvoice(
+    tenantId: string,
+    id: string,
+    userId: string,
+    userContext?: UserAuthContext,
+  ) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id, tenantId },
@@ -707,6 +697,8 @@ export class InvoicesService {
       });
 
       if (!invoice) throw new NotFoundException('Invoice not found');
+
+      await this.authorizeAction(userContext, 'crm:invoices:delete', invoice);
 
       if (invoice.payments.length > 0) {
         throw new BadRequestException(
@@ -739,12 +731,14 @@ export class InvoicesService {
     id: string,
     status: string,
     userId: string,
+    userContext?: UserAuthContext,
   ) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id, tenantId },
       });
       if (!invoice) throw new NotFoundException('Invoice not found');
+      await this.authorizeAction(userContext, 'crm:invoices:edit', invoice);
 
       const upper = status.toUpperCase();
       const validStatuses = [

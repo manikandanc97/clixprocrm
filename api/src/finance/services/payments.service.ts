@@ -1,10 +1,14 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { UserAuthContext } from '../../auth/authorization/authorization-types';
+import { AuthorizationService } from '../../auth/authorization/authorization.service';
 import {
   formatCurrency,
   toNumber,
@@ -12,8 +16,35 @@ import {
 import { getCachedTenantCurrency } from '../../common/utils/tenant-cache.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RecordPaymentDto } from '../dto/enterprise-invoice.dto';
-import { roundTo2 } from '../utils/invoice-calculation.util';
 import { InvoiceEmailService } from './invoice-email.service';
+
+const FINANCIAL_TRANSACTION_MAX_ATTEMPTS = 3;
+
+function asMoney(
+  value: Prisma.Decimal | string | number | null | undefined,
+): Prisma.Decimal {
+  return new Prisma.Decimal(value ?? 0).toDecimalPlaces(
+    2,
+    Prisma.Decimal.ROUND_HALF_UP,
+  );
+}
+
+function isRetryableFinancialTransactionError(error: unknown): boolean {
+  const candidate = error as {
+    code?: string;
+    meta?: { code?: string; database_error?: string };
+    message?: string;
+  };
+  const databaseCode = candidate?.meta?.code;
+  const message = candidate?.message || candidate?.meta?.database_error || '';
+
+  return (
+    candidate?.code === 'P2034' ||
+    databaseCode === '40001' ||
+    databaseCode === '40P01' ||
+    /serialization failure|deadlock detected/i.test(message)
+  );
+}
 
 @Injectable()
 export class PaymentsService {
@@ -22,15 +53,99 @@ export class PaymentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly invoiceEmailService: InvoiceEmailService,
+    @Optional() private readonly authService?: AuthorizationService,
   ) {}
+
+  private async authorizeInvoice(
+    userContext: UserAuthContext | undefined,
+    permission: string,
+    invoice?: any,
+  ): Promise<void> {
+    if (!userContext) return;
+    if (!this.authService) {
+      throw new ForbiddenException('Authorization service unavailable');
+    }
+    await this.authService.authorize(
+      userContext,
+      permission,
+      invoice
+        ? {
+            id: invoice.id,
+            tenantId: invoice.tenantId,
+            createdById: invoice.createdById ?? null,
+            resourceType: 'invoice',
+          }
+        : undefined,
+    );
+  }
+
+  private async withFinancialTransactionRetry<T>(
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    for (
+      let attempt = 1;
+      attempt <= FINANCIAL_TRANSACTION_MAX_ATTEMPTS;
+      attempt++
+    ) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (
+          attempt === FINANCIAL_TRANSACTION_MAX_ATTEMPTS ||
+          !isRetryableFinancialTransactionError(error)
+        ) {
+          throw error;
+        }
+        this.logger.warn(
+          `Retrying financial transaction after a serialization conflict or deadlock (attempt ${attempt + 1}/${FINANCIAL_TRANSACTION_MAX_ATTEMPTS})`,
+        );
+      }
+    }
+
+    throw new Error('Financial transaction retry limit exhausted.');
+  }
+
+  private async lockInvoice(
+    tenantId: string,
+    invoiceId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "Invoice"
+      WHERE "id" = ${invoiceId} AND "tenantId" = ${tenantId}
+      FOR UPDATE
+    `;
+  }
 
   private async allocatePaymentNumber(
     tenantId: string,
     tx: Prisma.TransactionClient,
   ): Promise<string> {
+    const lockKey = `payment_number_${tenantId}`;
+    await tx.$queryRaw<Array<{ locked: null }>>`
+      SELECT pg_advisory_xact_lock(hashtext(${lockKey})) AS "locked"
+    `;
+
     const year = new Date().getFullYear();
-    const count = await tx.payment.count({ where: { tenantId } });
-    const seq = count + 1;
+    const rows = await tx.$queryRaw<Array<{ nextSequence: number }>>`
+      SELECT GREATEST(
+        COALESCE((
+          SELECT MAX(RIGHT("paymentNumber", 6)::int)
+          FROM "Payment"
+          WHERE "tenantId" = ${tenantId}
+            AND "paymentNumber" ~ '^PAY-[0-9]{4}-[0-9]{6}$'
+        ), 0),
+        COALESCE((
+          SELECT MAX(RIGHT("details"->>'paymentNumber', 6)::int)
+          FROM "AuditLog"
+          WHERE "tenantId" = ${tenantId}
+            AND "action" IN ('PAYMENT_RECORDED', 'PAYMENT_DELETED')
+            AND "details"->>'paymentNumber' ~ '^PAY-[0-9]{4}-[0-9]{6}$'
+        ), 0)
+      ) + 1 AS "nextSequence"
+    `;
+    const seq = Number(rows[0]?.nextSequence || 1);
     return `PAY-${year}-${String(seq).padStart(6, '0')}`;
   }
 
@@ -40,7 +155,17 @@ export class PaymentsService {
     limit = 20,
     invoiceId?: string,
     status?: string,
+    userContext?: UserAuthContext,
   ) {
+    await this.authorizeInvoice(userContext, 'crm:invoices:view');
+    const invoiceScope = userContext
+      ? await this.authService!.buildScopeWhereClause(
+          userContext,
+          'crm:invoices:view',
+          'invoice',
+        )
+      : { tenantId };
+
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       page = Math.max(1, page);
       limit = Math.max(1, Math.min(limit, 1000));
@@ -50,6 +175,7 @@ export class PaymentsService {
         tenantId,
         ...(invoiceId && { invoiceId }),
         ...(status && { status }),
+        ...(userContext && { invoice: { is: invoiceScope } }),
       };
 
       const [payments, total, currency] = await Promise.all([
@@ -122,220 +248,271 @@ export class PaymentsService {
     userId: string,
     invoiceId: string,
     data: RecordPaymentDto,
+    userContext?: UserAuthContext,
   ) {
-    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
-      const invoice = await tx.invoice.findFirst({
-        where: { id: invoiceId, tenantId },
-        include: { customer: true, company: true },
-      });
+    const result = await this.withFinancialTransactionRetry(() =>
+      this.prisma.withTenantContext({ tenantId, userId }, async (tx) => {
+        await this.lockInvoice(tenantId, invoiceId, tx);
 
-      if (!invoice) {
-        throw new NotFoundException('Invoice not found');
-      }
+        const invoice = await tx.invoice.findFirst({
+          where: { id: invoiceId, tenantId },
+          include: { customer: true, company: true },
+        });
 
-      if (invoice.status === 'CANCELLED' || invoice.status === 'VOID') {
-        throw new BadRequestException(
-          `Cannot record payment on a ${invoice.status} invoice.`,
+        if (!invoice) {
+          throw new NotFoundException('Invoice not found');
+        }
+
+        await this.authorizeInvoice(userContext, 'crm:invoices:edit', invoice);
+
+        if (invoice.status === 'CANCELLED' || invoice.status === 'VOID') {
+          throw new BadRequestException(
+            `Cannot record payment on a ${invoice.status} invoice.`,
+          );
+        }
+
+        const paymentAmount = asMoney(data.amount.toString());
+        if (paymentAmount.lte(0)) {
+          throw new BadRequestException(
+            'Payment amount must be greater than 0.',
+          );
+        }
+
+        const invoiceTotal = asMoney(invoice.totalAmount || invoice.amount);
+        const successfulPayments = await tx.payment.aggregate({
+          where: { invoiceId, tenantId, status: 'SUCCESS' },
+          _sum: { amount: true },
+        });
+        const currentPaid = asMoney(successfulPayments._sum.amount);
+        const currentBalance = Prisma.Decimal.max(
+          0,
+          invoiceTotal.minus(currentPaid),
+        ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+
+        if (paymentAmount.gt(currentBalance)) {
+          throw new BadRequestException(
+            `Payment amount (${paymentAmount.toFixed(2)}) cannot exceed remaining balance (${currentBalance.toFixed(2)}).`,
+          );
+        }
+
+        // 1. Allocate payment number
+        const paymentNumber = await this.allocatePaymentNumber(tenantId, tx);
+
+        // 2. Create Payment record
+        const payment = await tx.payment.create({
+          data: {
+            tenantId,
+            invoiceId,
+            paymentNumber,
+            amount: paymentAmount,
+            currency: data.currency || invoice.currency || 'INR',
+            paymentMethod: data.paymentMethod || 'BANK_TRANSFER',
+            paymentDate: data.paymentDate
+              ? new Date(data.paymentDate)
+              : new Date(),
+            referenceNumber: data.referenceNumber || null,
+            notes: data.notes || null,
+            status: data.status || 'SUCCESS',
+            createdById: userId,
+          },
+        });
+
+        // 3. Recalculate invoice totals if payment status is SUCCESS
+        let newPaid = currentPaid;
+        let newBalance = currentBalance;
+        let newStatus = invoice.status;
+
+        if (payment.status === 'SUCCESS') {
+          newPaid = currentPaid.plus(paymentAmount).toDecimalPlaces(2);
+          newBalance = Prisma.Decimal.max(0, invoiceTotal.minus(newPaid));
+          if (newBalance.lte(0)) {
+            newStatus = 'PAID';
+          } else {
+            newStatus = 'PARTIALLY_PAID';
+          }
+
+          await tx.invoice.update({
+            where: { id: invoiceId, tenantId },
+            data: {
+              paidAmount: newPaid,
+              balanceAmount: newBalance,
+              status: newStatus,
+              ...(newStatus === 'PAID' && { paidAt: new Date() }),
+            },
+          });
+        }
+
+        // 4. Record Timeline Event
+        const paymentAmountNumber = toNumber(paymentAmount);
+        const newBalanceNumber = toNumber(newBalance);
+        const formattedAmt = formatCurrency(
+          paymentAmountNumber,
+          payment.currency,
         );
-      }
+        await tx.timelineEvent.create({
+          data: {
+            tenantId,
+            userId,
+            action: 'PAYMENT_RECORDED',
+            description: `Payment ${paymentNumber} of ${formattedAmt} received (${payment.paymentMethod}) for invoice ${invoice.invoiceNumber || invoice.id.slice(0, 8)}`,
+            invoiceId: invoice.id,
+            customerId: invoice.customerId,
+            companyId: invoice.companyId,
+            dealId: invoice.dealId,
+            metadata: {
+              paymentId: payment.id,
+              paymentNumber,
+              amount: paymentAmountNumber,
+              remainingBalance: newBalanceNumber,
+              newStatus,
+            },
+          },
+        });
 
-      const paymentAmt = roundTo2(data.amount);
-      if (paymentAmt <= 0) {
-        throw new BadRequestException('Payment amount must be greater than 0.');
-      }
-
-      const invTotal = toNumber(invoice.totalAmount || invoice.amount);
-      const currentPaid = toNumber(invoice.paidAmount);
-      const currentBalance =
-        toNumber(invoice.balanceAmount) || invTotal - currentPaid;
-
-      if (paymentAmt > currentBalance + 0.01) {
-        throw new BadRequestException(
-          `Payment amount (${paymentAmt}) cannot exceed remaining balance (${roundTo2(currentBalance)}).`,
+        // 5. Audit Log
+        await this.prisma.createSealedAuditLog(
+          {
+            tenantId,
+            userId,
+            action: 'PAYMENT_RECORDED',
+            module: 'INVOICES',
+            details: {
+              paymentId: payment.id,
+              paymentNumber,
+              invoiceId,
+              invoiceNumber: invoice.invoiceNumber,
+              amount: paymentAmountNumber,
+              previousBalance: toNumber(currentBalance),
+              newBalance: newBalanceNumber,
+              newStatus,
+            },
+          },
+          tx,
         );
-      }
 
-      // 1. Allocate payment number
-      const paymentNumber = await this.allocatePaymentNumber(tenantId, tx);
+        return {
+          payment: {
+            ...payment,
+            amount: toNumber(payment.amount),
+          },
+          invoice: {
+            id: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            totalAmount: toNumber(invoiceTotal),
+            paidAmount: toNumber(newPaid),
+            balanceAmount: newBalanceNumber,
+            status: newStatus,
+          },
+        };
+      }),
+    );
 
-      // 2. Create Payment record
-      const payment = await tx.payment.create({
-        data: {
-          tenantId,
-          invoiceId,
-          paymentNumber,
-          amount: paymentAmt,
-          currency: data.currency || invoice.currency || 'INR',
-          paymentMethod: data.paymentMethod || 'BANK_TRANSFER',
-          paymentDate: data.paymentDate
-            ? new Date(data.paymentDate)
-            : new Date(),
-          referenceNumber: data.referenceNumber || null,
-          notes: data.notes || null,
-          status: data.status || 'SUCCESS',
-          createdById: userId,
-        },
-      });
+    // External side effects must start only after the financial transaction commits.
+    if (data.sendReceiptEmail) {
+      this.invoiceEmailService
+        .sendPaymentReceiptEmail(tenantId, result.payment.id, userId)
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          this.logger.warn(`Failed to send receipt email: ${message}`);
+        });
+    }
 
-      // 3. Recalculate invoice totals if payment status is SUCCESS
-      let newPaid = currentPaid;
-      let newBalance = currentBalance;
-      let newStatus = invoice.status;
+    return result;
+  }
 
-      if (payment.status === 'SUCCESS') {
-        newPaid = roundTo2(currentPaid + paymentAmt);
-        newBalance = roundTo2(Math.max(0, invTotal - newPaid));
-        if (newBalance <= 0) {
+  async deletePayment(
+    tenantId: string,
+    paymentId: string,
+    userId: string,
+    userContext?: UserAuthContext,
+  ) {
+    return this.withFinancialTransactionRetry(() =>
+      this.prisma.withTenantContext({ tenantId, userId }, async (tx) => {
+        const paymentLookup = await tx.payment.findFirst({
+          where: { id: paymentId, tenantId },
+          select: { invoiceId: true },
+        });
+
+        if (!paymentLookup) {
+          throw new NotFoundException('Payment record not found');
+        }
+
+        await this.lockInvoice(tenantId, paymentLookup.invoiceId, tx);
+
+        const payment = await tx.payment.findFirst({
+          where: { id: paymentId, tenantId },
+          include: { invoice: true },
+        });
+
+        if (!payment) {
+          throw new NotFoundException('Payment record not found');
+        }
+
+        const invoiceId = payment.invoiceId;
+        const invoice = payment.invoice;
+
+        await this.authorizeInvoice(userContext, 'crm:invoices:edit', invoice);
+
+        // Delete payment
+        await tx.payment.delete({ where: { id: paymentId, tenantId } });
+
+        // Recalculate remaining payments for this invoice via DB aggregate
+        const paymentAgg = await tx.payment.aggregate({
+          where: { invoiceId, tenantId, status: 'SUCCESS' },
+          _sum: { amount: true },
+        });
+
+        const invoiceTotal = asMoney(invoice.totalAmount || invoice.amount);
+        const totalPaid = asMoney(paymentAgg._sum.amount);
+        const newBalance = Prisma.Decimal.max(0, invoiceTotal.minus(totalPaid));
+        let newStatus = 'SENT';
+        if (totalPaid.gte(invoiceTotal) && invoiceTotal.gt(0)) {
           newStatus = 'PAID';
-        } else {
+        } else if (totalPaid.gt(0)) {
           newStatus = 'PARTIALLY_PAID';
+        } else if (invoice.sentAt) {
+          newStatus = 'SENT';
+        } else {
+          newStatus = 'DRAFT';
         }
 
         await tx.invoice.update({
           where: { id: invoiceId, tenantId },
           data: {
-            paidAmount: newPaid,
+            paidAmount: totalPaid,
             balanceAmount: newBalance,
             status: newStatus,
-            ...(newStatus === 'PAID' && { paidAt: new Date() }),
+            paidAt: newStatus === 'PAID' ? invoice.paidAt || new Date() : null,
           },
         });
-      }
 
-      // 4. Record Timeline Event
-      const formattedAmt = formatCurrency(paymentAmt, payment.currency);
-      await tx.timelineEvent.create({
-        data: {
-          tenantId,
-          userId,
-          action: 'PAYMENT_RECORDED',
-          description: `Payment ${paymentNumber} of ${formattedAmt} received (${payment.paymentMethod}) for invoice ${invoice.invoiceNumber || invoice.id.slice(0, 8)}`,
-          invoiceId: invoice.id,
-          customerId: invoice.customerId,
-          companyId: invoice.companyId,
-          dealId: invoice.dealId,
-          metadata: {
-            paymentId: payment.id,
-            paymentNumber,
-            amount: paymentAmt,
-            remainingBalance: newBalance,
-            newStatus,
+        const newBalanceNumber = toNumber(newBalance);
+        await this.prisma.createSealedAuditLog(
+          {
+            tenantId,
+            userId,
+            action: 'PAYMENT_DELETED',
+            module: 'INVOICES',
+            details: {
+              paymentId,
+              paymentNumber: payment.paymentNumber,
+              invoiceId,
+              deletedAmount: toNumber(payment.amount),
+              newBalance: newBalanceNumber,
+              newStatus,
+            },
           },
-        },
-      });
+          tx,
+        );
 
-      // 5. Audit Log
-      await tx.auditLog.create({
-        data: {
-          tenantId,
-          userId,
-          action: 'PAYMENT_RECORDED',
-          module: 'INVOICES',
-          details: {
-            paymentId: payment.id,
-            paymentNumber,
-            invoiceId,
-            invoiceNumber: invoice.invoiceNumber,
-            amount: paymentAmt,
-            previousBalance: currentBalance,
-            newBalance,
-            newStatus,
-          },
-        },
-      });
-
-      // 6. Optional receipt email dispatch
-      if (data.sendReceiptEmail) {
-        this.invoiceEmailService
-          .sendPaymentReceiptEmail(tenantId, payment.id, userId)
-          .catch((err) =>
-            this.logger.warn(`Failed to send receipt email: ${err.message}`),
-          );
-      }
-
-      return {
-        payment: {
-          ...payment,
-          amount: toNumber(payment.amount),
-        },
-        invoice: {
-          id: invoice.id,
-          invoiceNumber: invoice.invoiceNumber,
-          totalAmount: invTotal,
-          paidAmount: newPaid,
-          balanceAmount: newBalance,
-          status: newStatus,
-        },
-      };
-    });
-  }
-
-  async deletePayment(tenantId: string, paymentId: string, userId: string) {
-    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
-      const payment = await tx.payment.findFirst({
-        where: { id: paymentId, tenantId },
-        include: { invoice: true },
-      });
-
-      if (!payment) {
-        throw new NotFoundException('Payment record not found');
-      }
-
-      const invoiceId = payment.invoiceId;
-      const invoice = payment.invoice;
-
-      // Delete payment
-      await tx.payment.delete({ where: { id: paymentId, tenantId } });
-
-      // Recalculate remaining payments for this invoice
-      const remainingPayments = await tx.payment.findMany({
-        where: { invoiceId, tenantId, status: 'SUCCESS' },
-      });
-
-      const invTotal = toNumber(invoice.totalAmount || invoice.amount);
-      const totalPaid = remainingPayments.reduce(
-        (s, p) => s + toNumber(p.amount),
-        0,
-      );
-      const newBalance = roundTo2(Math.max(0, invTotal - totalPaid));
-      let newStatus = 'SENT';
-      if (totalPaid >= invTotal && invTotal > 0) {
-        newStatus = 'PAID';
-      } else if (totalPaid > 0) {
-        newStatus = 'PARTIALLY_PAID';
-      } else if (invoice.sentAt) {
-        newStatus = 'SENT';
-      } else {
-        newStatus = 'DRAFT';
-      }
-
-      await tx.invoice.update({
-        where: { id: invoiceId, tenantId },
-        data: {
-          paidAmount: totalPaid,
-          balanceAmount: newBalance,
-          status: newStatus,
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          tenantId,
-          userId,
-          action: 'PAYMENT_DELETED',
-          module: 'INVOICES',
-          details: {
-            paymentId,
-            paymentNumber: payment.paymentNumber,
-            invoiceId,
-            deletedAmount: toNumber(payment.amount),
-            newBalance,
-            newStatus,
-          },
-        },
-      });
-
-      return { success: true, id: paymentId, invoiceId, newBalance, newStatus };
-    });
+        return {
+          success: true,
+          id: paymentId,
+          invoiceId,
+          newBalance: newBalanceNumber,
+          newStatus,
+        };
+      }),
+    );
   }
 }

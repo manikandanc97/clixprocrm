@@ -18,8 +18,10 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (
-    pathname.startsWith("/_next") ||
-    pathname.match(/\.(png|jpg|jpeg|gif|svg|ico|webp|avif|woff2)$/) ||
+    pathname.startsWith("/_next/static/") ||
+    pathname.startsWith("/_next/image/") ||
+    (pathname.startsWith("/brand/") && /\.(png|jpg|jpeg|gif|svg|ico|webp|avif|woff2)$/.test(pathname)) ||
+    /^\/[^/]+\.(png|jpg|jpeg|gif|svg|ico|webp|avif|woff2)$/.test(pathname) ||
     pathname === "/favicon.ico"
   ) {
     return;

@@ -25,62 +25,7 @@ export class PipelineService {
   async getPipeline(tenantId: string) {
     const currency = await this.getTenantCurrency(tenantId);
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
-      // Hotfix: Find any deal whose name is actually an encrypted string (e.g. from lead creation bug)
-      const allDeals = await tx.deal.findMany({
-        where: { tenantId, deletedAt: null },
-      });
-      for (const d of allDeals) {
-        let nameNeedsUpdate = false;
-        let newName = d.name;
-
-        // If name looks like a base64 encrypted string (long)
-        if (d.name && d.name.length > 20) {
-          const nameToDecrypt = d.name.endsWith(' Deal')
-            ? d.name.slice(0, -5)
-            : d.name;
-          if (!nameToDecrypt.includes(' ')) {
-            const decrypted = this.enc.decrypt(nameToDecrypt);
-            if (decrypted && decrypted !== nameToDecrypt) {
-              newName = d.name.endsWith(' Deal')
-                ? `${decrypted} Deal`
-                : decrypted;
-              nameNeedsUpdate = true;
-            }
-          }
-        }
-
-        // Also fix the stage if it's stuck in NEW or QUALIFIED
-        let stageNeedsUpdate = false;
-        let newStage = d.stage;
-        if (d.stage === ('QUALIFIED' as any)) {
-          newStage = 'NEGOTIATION';
-          stageNeedsUpdate = true;
-        } else if (d.leadId && d.stage === 'NEW') {
-          const linkedLead = await tx.lead.findUnique({
-            where: { id: d.leadId },
-          });
-          if (linkedLead) {
-            if (linkedLead.stage === 'CONTACTED') newStage = 'NEGOTIATION';
-            else if (linkedLead.stage === 'PROPOSAL_SENT')
-              newStage = 'PROPOSAL';
-            else if (linkedLead.stage === 'WON') newStage = 'WON';
-            else if (linkedLead.stage === 'LOST') newStage = 'LOST';
-
-            if (newStage !== d.stage) stageNeedsUpdate = true;
-          }
-        }
-
-        if (nameNeedsUpdate || stageNeedsUpdate) {
-          await tx.deal.update({
-            where: { id: d.id },
-            data: {
-              ...(nameNeedsUpdate ? { name: newName } : {}),
-              ...(stageNeedsUpdate ? { stage: newStage } : {}),
-            },
-          });
-        }
-      }
-
+      // Single query fetches deals + linked lead stage for inline normalization
       const deals = await tx.deal.findMany({
         where: { tenantId, deletedAt: null },
         orderBy: [{ stage: 'asc' }, { updatedAt: 'desc' }],
@@ -96,9 +41,97 @@ export class PipelineService {
           leadId: true,
           company: { select: { name: true } },
           customer: { select: { name: true } },
-          lead: { select: { name: true, company: true } },
+          lead: { select: { name: true, company: true, stage: true } },
         },
       });
+
+      const stageBulkUpdates = new Map<string, string[]>();
+      const individualUpdates: Array<{
+        id: string;
+        name?: string;
+        stage?: string;
+      }> = [];
+
+      for (const d of deals) {
+        let nameNeedsUpdate = false;
+        let newName = d.name;
+
+        // Hotfix: Decrypt deal names if legacy encrypted string was persisted
+        if (d.name && d.name.length > 20) {
+          const nameToDecrypt = d.name.endsWith(' Deal')
+            ? d.name.slice(0, -5)
+            : d.name;
+          if (!nameToDecrypt.includes(' ')) {
+            const decrypted = this.enc.decrypt(nameToDecrypt);
+            if (decrypted && decrypted !== nameToDecrypt) {
+              newName = d.name.endsWith(' Deal')
+                ? `${decrypted} Deal`
+                : decrypted;
+              nameNeedsUpdate = true;
+            }
+          }
+        }
+
+        // Normalize legacy/stuck stage from linked lead already loaded in the same query
+        let stageNeedsUpdate = false;
+        let newStage = d.stage;
+        if (d.stage === ('QUALIFIED' as any)) {
+          newStage = 'NEGOTIATION';
+          stageNeedsUpdate = true;
+        } else if (d.lead && d.stage === 'NEW') {
+          if (d.lead.stage === 'CONTACTED') newStage = 'NEGOTIATION';
+          else if (d.lead.stage === 'PROPOSAL_SENT') newStage = 'PROPOSAL';
+          else if (d.lead.stage === 'WON') newStage = 'WON';
+          else if (d.lead.stage === 'LOST') newStage = 'LOST';
+
+          if (newStage !== d.stage) stageNeedsUpdate = true;
+        }
+
+        if (nameNeedsUpdate) {
+          d.name = newName;
+        }
+        if (stageNeedsUpdate) {
+          d.stage = newStage;
+        }
+
+        if (nameNeedsUpdate) {
+          individualUpdates.push({
+            id: d.id,
+            name: newName,
+            ...(stageNeedsUpdate ? { stage: newStage } : {}),
+          });
+        } else if (stageNeedsUpdate) {
+          const ids = stageBulkUpdates.get(newStage) || [];
+          ids.push(d.id);
+          stageBulkUpdates.set(newStage, ids);
+        }
+      }
+
+      if (stageBulkUpdates.size > 0 || individualUpdates.length > 0) {
+        for (const [stage, ids] of stageBulkUpdates.entries()) {
+          await tx.deal.updateMany({
+            where: { id: { in: ids }, tenantId },
+            data: { stage: stage as any },
+          });
+        }
+
+        // Bounded concurrency for rare legacy encrypted-name repairs
+        const CONCURRENCY = 5;
+        for (let i = 0; i < individualUpdates.length; i += CONCURRENCY) {
+          const chunk = individualUpdates.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            chunk.map((u) =>
+              tx.deal.update({
+                where: { id: u.id },
+                data: {
+                  ...(u.name !== undefined ? { name: u.name } : {}),
+                  ...(u.stage !== undefined ? { stage: u.stage as any } : {}),
+                },
+              }),
+            ),
+          );
+        }
+      }
 
       const now = new Date();
       const nowTime = now.getTime();

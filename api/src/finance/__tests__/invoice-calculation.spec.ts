@@ -118,4 +118,39 @@ describe('InvoiceCalculationUtil', () => {
     expect(result.totalAmount).toBe(1180);
     expect(result.roundOff).toBe(0.01);
   });
+
+  it('uses exact decimal intermediates at half-cent rounding boundaries', () => {
+    const result = calculateInvoiceTotals({
+      items: [
+        {
+          name: 'Fractional service',
+          quantity: '1',
+          unitPrice: '0.105',
+          taxRate: '0',
+        },
+      ],
+    });
+
+    expect(result.items[0].lineTotal).toBe(0.11);
+    expect(result.subtotal).toBe(0.11);
+  });
+
+  it('preserves cents for large values without floating-point drift', () => {
+    const result = calculateInvoiceTotals({
+      items: [
+        {
+          name: 'Enterprise contract',
+          quantity: '3',
+          unitPrice: '333333333.33',
+          taxRate: '18',
+        },
+      ],
+      isInterState: true,
+    });
+
+    expect(result.subtotal).toBe(999999999.99);
+    expect(result.items[0].taxAmount).toBe(180000000);
+    expect(result.items[0].lineTotal).toBe(1179999999.99);
+    expect(result.totalAmount).toBe(1180000000);
+  });
 });

@@ -21,42 +21,79 @@ interface CapturedDownload {
 }
 
 // Lightweight DOM/URL shims for isolated Node execution inside Playwright runner
+let activeShimRestore: (() => void) | null = null;
+
 function installBrowserShims() {
+  if (activeShimRestore) {
+    activeShimRestore();
+  }
+
+  const originalDocumentDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const originalUrlDesc = Object.getOwnPropertyDescriptor(globalThis, "URL");
+
   const downloads: CapturedDownload[] = [];
   const revokedUrls: string[] = [];
   const blobRegistry = new Map<string, Blob>();
   let urlCounter = 0;
 
-  (globalThis as Record<string, unknown>).document = {
-    createElement: () => {
-      const el = {
-        href: "",
-        download: "",
-        click: () => {
-          downloads.push({
-            filename: el.download,
-            href: el.href,
-            blob: blobRegistry.get(el.href),
-          });
-        },
-      };
-      return el;
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    writable: true,
+    value: {
+      createElement: () => {
+        const el = {
+          href: "",
+          download: "",
+          click: () => {
+            downloads.push({
+              filename: el.download,
+              href: el.href,
+              blob: blobRegistry.get(el.href),
+            });
+          },
+        };
+        return el;
+      },
     },
-  };
-  (globalThis as Record<string, unknown>).URL = {
-    createObjectURL: (blob: Blob) => {
-      urlCounter += 1;
-      const url = `blob:mock-url-${urlCounter}`;
-      blobRegistry.set(url, blob);
-      return url;
+  });
+
+  Object.defineProperty(globalThis, "URL", {
+    configurable: true,
+    writable: true,
+    value: {
+      createObjectURL: (blob: Blob) => {
+        urlCounter += 1;
+        const url = `blob:mock-url-${urlCounter}`;
+        blobRegistry.set(url, blob);
+        return url;
+      },
+      revokeObjectURL: (url: string) => {
+        revokedUrls.push(url);
+        blobRegistry.delete(url);
+      },
     },
-    revokeObjectURL: (url: string) => {
-      revokedUrls.push(url);
-      blobRegistry.delete(url);
-    },
+  });
+
+  const restore = () => {
+    if (originalDocumentDesc) {
+      Object.defineProperty(globalThis, "document", originalDocumentDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).document;
+    }
+
+    if (originalUrlDesc) {
+      Object.defineProperty(globalThis, "URL", originalUrlDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).URL;
+    }
+
+    if (activeShimRestore === restore) {
+      activeShimRestore = null;
+    }
   };
 
-  return { downloads, revokedUrls };
+  activeShimRestore = restore;
+  return { downloads, revokedUrls, restore };
 }
 
 async function makeXlsxFile(
@@ -76,6 +113,10 @@ async function makeXlsxFile(
 test.describe("Phase 4.2: Secure Spreadsheet Processing & Compatibility", () => {
   test.beforeEach(() => {
     resetSpreadsheetLoadersForTest();
+  });
+
+  test.afterEach(() => {
+    activeShimRestore?.();
   });
 
   test("coalesces concurrent dynamic imports of excel reader, writer, and papaparse", async () => {

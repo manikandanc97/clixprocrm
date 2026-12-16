@@ -80,7 +80,7 @@ export class AnalyticsRevenueGrowthService {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const [
         currentWonLeads,
-        previousWonLeads,
+        previousWonAgg,
         currentTotalLeads,
         previousTotalLeads,
       ] = await Promise.all([
@@ -92,13 +92,14 @@ export class AnalyticsRevenueGrowthService {
           },
           select: { value: true, updatedAt: true },
         }),
-        tx.lead.findMany({
+        tx.lead.aggregate({
           where: {
             tenantId,
             stage: 'WON',
             updatedAt: { gte: previousStartDate, lte: previousEndDate },
           },
-          select: { value: true },
+          _sum: { value: true },
+          _count: { id: true },
         }),
         tx.lead.count({
           where: { tenantId, createdAt: { gte: startDate, lte: endDate } },
@@ -115,12 +116,9 @@ export class AnalyticsRevenueGrowthService {
         (sum, lead) => sum + toNumber(lead.value),
         0,
       );
-      const previousRevenue = previousWonLeads.reduce(
-        (sum, lead) => sum + toNumber(lead.value),
-        0,
-      );
+      const previousRevenue = toNumber(previousWonAgg._sum.value);
       const currentDeals = currentWonLeads.length;
-      const previousDeals = previousWonLeads.length;
+      const previousDeals = previousWonAgg._count.id;
 
       const revenueGrowth =
         previousRevenue > 0

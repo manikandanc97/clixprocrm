@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   getOrSetCache,
   invalidateCacheKey,
+  invalidateCacheKeys,
 } from '../../common/utils/cache.util';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -230,6 +231,40 @@ export class NotificationsService {
 
       await this.invalidateUnreadCount(tenantId, userId);
       return created;
+    });
+  }
+
+  /**
+   * Batch-create identical notifications for multiple users in a single INSERT
+   * and invalidate all affected unread-count cache keys together.
+   */
+  async createNotificationsBatch(
+    tenantId: string,
+    userIds: string[],
+    title: string,
+    message: string,
+    type = 'INFO',
+  ) {
+    const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
+    if (uniqueUserIds.length === 0) return { count: 0 };
+
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
+      const result = await tx.notification.createMany({
+        data: uniqueUserIds.map((userId) => ({
+          tenantId,
+          userId,
+          title,
+          message,
+          type,
+        })),
+      });
+
+      await invalidateCacheKeys(
+        uniqueUserIds.map(
+          (userId) => `notifications:unread:${tenantId}:${userId}`,
+        ),
+      );
+      return result;
     });
   }
 

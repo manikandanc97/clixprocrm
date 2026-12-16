@@ -450,7 +450,12 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     let service: SearchService;
 
     beforeEach(() => {
-      service = new SearchService(mockPrisma, encService);
+      service = new SearchService(mockPrisma, encService, {
+        buildScopeWhereClause: jest.fn().mockImplementation((ctx) => ({
+          tenantId: ctx.tenantId,
+          deletedAt: null,
+        })),
+      } as any);
     });
 
     it('globalSearch executes all entity lookups inside withTenantContext', async () => {
@@ -462,8 +467,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
 
       await service.globalSearch(
         'tenant-srch-1',
-        'user-1',
-        false,
+        { tenantId: 'tenant-srch-1', userId: 'user-1' },
         'test query',
       );
       expect(mockPrisma.withTenantContext).toHaveBeenCalledWith(

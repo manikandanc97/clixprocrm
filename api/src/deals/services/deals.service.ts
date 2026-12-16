@@ -24,40 +24,40 @@ export class DealsService {
 
     const where: Prisma.DealWhereInput = { tenantId, deletedAt: null };
 
-    const [deals, total] = await Promise.all([
-      this.prisma.withTenantContext({ tenantId }, (tx) =>
-        tx.deal.findMany({
-          where,
-          orderBy: { createdAt: 'desc' },
-          skip,
-          take: limit,
-          select: {
-            id: true,
-            name: true,
-            value: true,
-            stage: true,
-            probability: true,
-            expectedCloseDate: true,
-            source: true,
-            description: true,
-            status: true,
-            lostReason: true,
-            companyId: true,
-            customerId: true,
-            leadId: true,
-            ownerId: true,
-            createdAt: true,
-            updatedAt: true,
-            company: { select: { id: true, name: true } },
-            customer: { select: { id: true, name: true } },
-            owner: { select: { id: true, name: true } },
-          },
-        }),
-      ),
-      this.prisma.withTenantContext({ tenantId }, (tx) =>
-        tx.deal.count({ where }),
-      ),
-    ]);
+    const [deals, total] = await this.prisma.withTenantContext(
+      { tenantId },
+      (tx) =>
+        Promise.all([
+          tx.deal.findMany({
+            where,
+            orderBy: { createdAt: 'desc' },
+            skip,
+            take: limit,
+            select: {
+              id: true,
+              name: true,
+              value: true,
+              stage: true,
+              probability: true,
+              expectedCloseDate: true,
+              source: true,
+              description: true,
+              status: true,
+              lostReason: true,
+              companyId: true,
+              customerId: true,
+              leadId: true,
+              ownerId: true,
+              createdAt: true,
+              updatedAt: true,
+              company: { select: { id: true, name: true } },
+              customer: { select: { id: true, name: true } },
+              owner: { select: { id: true, name: true } },
+            },
+          }),
+          tx.deal.count({ where }),
+        ]),
+    );
 
     const decryptedDeals = deals.map((d) => ({
       ...d,

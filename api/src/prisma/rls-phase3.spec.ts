@@ -80,6 +80,9 @@ function buildModelMocks() {
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue(null),
       count: jest.fn().mockResolvedValue(0),
+      aggregate: jest
+        .fn()
+        .mockResolvedValue({ _sum: { value: 0 }, _count: { id: 0 } }),
       groupBy: jest.fn().mockResolvedValue([]),
     },
     customer: {

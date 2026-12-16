@@ -10,13 +10,19 @@ export class PlatformDashboardService {
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const sevenDaysInFuture = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const oneYearAgo = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
 
     const [
       countsRows,
-      allTenants,
+      suspendedTenants,
+      expiringTrialTenants,
+      recentTenantDates,
+      tenantsBeforeOneYear,
+      activeTrialsCount,
       recentTenants,
       recentAuditLogs,
       tenantsByPlan,
+      activeTenantsByPlan,
       mrrData,
       overdueInvoices,
       overdueInvoicesAgg,
@@ -70,16 +76,28 @@ export class PlatformDashboardService {
         FROM t_stats t CROSS JOIN u_stats u
       `,
       this.prisma.tenant.findMany({
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          status: true,
-          plan: true,
-          trialEnd: true,
-          createdAt: true,
-        },
+        where: { status: 'SUSPENDED' },
+        select: { id: true, name: true, slug: true, createdAt: true },
         orderBy: { createdAt: 'desc' },
+        take: 3,
+      }),
+      this.prisma.tenant.findMany({
+        where: {
+          trialEnd: { gt: now, lt: sevenDaysInFuture },
+        },
+        select: { id: true, name: true, trialEnd: true },
+        orderBy: { trialEnd: 'asc' },
+        take: 2,
+      }),
+      this.prisma.tenant.findMany({
+        where: { createdAt: { gte: oneYearAgo } },
+        select: { createdAt: true },
+      }),
+      this.prisma.tenant.count({
+        where: { createdAt: { lt: oneYearAgo } },
+      }),
+      this.prisma.tenant.count({
+        where: { trialEnd: { gt: now } },
       }),
       this.prisma.$queryRaw<
         Array<{
@@ -130,6 +148,11 @@ export class PlatformDashboardService {
       `,
       this.prisma.tenant.groupBy({
         by: ['plan'],
+        _count: { _all: true },
+      }),
+      this.prisma.tenant.groupBy({
+        by: ['plan'],
+        where: { status: 'ACTIVE' },
         _count: { _all: true },
       }),
       this.prisma.$queryRaw<Array<{ mrr: number; count: number }>>`
@@ -206,11 +229,9 @@ export class PlatformDashboardService {
 
     if (calculatedMRR === 0) {
       // Fallback estimate based on active tenant plan tiers
-      for (const t of allTenants) {
-        if (t.status === 'ACTIVE') {
-          const p = (t.plan || 'free').toLowerCase();
-          calculatedMRR += planPrices[p] || 0;
-        }
+      for (const group of activeTenantsByPlan) {
+        const p = (group.plan || 'free').toLowerCase();
+        calculatedMRR += (planPrices[p] || 0) * group._count._all;
       }
     }
 
@@ -292,43 +313,35 @@ export class PlatformDashboardService {
     });
 
     // Check suspended tenants
-    allTenants
-      .filter((t) => t.status === 'SUSPENDED')
-      .slice(0, 3)
-      .forEach((t) => {
-        attentionRequired.push({
-          id: `suspended-${t.id}`,
-          severity: 'CRITICAL',
-          title: 'Organization Suspended',
-          description: `Tenant workspace "${t.name}" (/ ${t.slug}) is currently suspended.`,
-          entityName: t.name,
-          entityType: 'Organization',
-          targetUrl: '/super-admin/organizations',
-          createdAt: t.createdAt.toISOString(),
-        });
+    suspendedTenants.forEach((t) => {
+      attentionRequired.push({
+        id: `suspended-${t.id}`,
+        severity: 'CRITICAL',
+        title: 'Organization Suspended',
+        description: `Tenant workspace "${t.name}" (/ ${t.slug}) is currently suspended.`,
+        entityName: t.name,
+        entityType: 'Organization',
+        targetUrl: '/super-admin/organizations',
+        createdAt: t.createdAt.toISOString(),
       });
+    });
 
     // Check trials ending soon
-    allTenants
-      .filter(
-        (t) => t.trialEnd && t.trialEnd > now && t.trialEnd < sevenDaysInFuture,
-      )
-      .slice(0, 2)
-      .forEach((t) => {
-        const daysLeft = Math.ceil(
-          (t.trialEnd!.getTime() - now.getTime()) / (24 * 60 * 60 * 1000),
-        );
-        attentionRequired.push({
-          id: `trial-${t.id}`,
-          severity: 'WARNING',
-          title: `Trial Expiring in ${daysLeft} Days`,
-          description: `Tenant "${t.name}" free trial ends on ${t.trialEnd!.toLocaleDateString()}. Conversion action recommended.`,
-          entityName: t.name,
-          entityType: 'Subscription',
-          targetUrl: '/super-admin/organizations',
-          createdAt: t.trialEnd!.toISOString(),
-        });
+    expiringTrialTenants.forEach((t) => {
+      const daysLeft = Math.ceil(
+        (t.trialEnd!.getTime() - now.getTime()) / (24 * 60 * 60 * 1000),
+      );
+      attentionRequired.push({
+        id: `trial-${t.id}`,
+        severity: 'WARNING',
+        title: `Trial Expiring in ${daysLeft} Days`,
+        description: `Tenant "${t.name}" free trial ends on ${t.trialEnd!.toLocaleDateString()}. Conversion action recommended.`,
+        entityName: t.name,
+        entityType: 'Subscription',
+        targetUrl: '/super-admin/organizations',
+        createdAt: t.trialEnd!.toISOString(),
       });
+    });
 
     // Check locked users
     if (lockedUsersCount > 0) {
@@ -378,13 +391,13 @@ export class PlatformDashboardService {
         const dEnd = new Date(
           now.getTime() - i * stepDays * 24 * 60 * 60 * 1000,
         );
-        const orgsInPeriod = allTenants.filter(
+        const orgsInPeriod = recentTenantDates.filter(
           (t) =>
             new Date(t.createdAt) >= dStart && new Date(t.createdAt) <= dEnd,
         ).length;
-        const totalUpTo = allTenants.filter(
-          (t) => new Date(t.createdAt) <= dEnd,
-        ).length;
+        const totalUpTo =
+          tenantsBeforeOneYear +
+          recentTenantDates.filter((t) => new Date(t.createdAt) <= dEnd).length;
         series.push({
           label: dEnd.toLocaleDateString('en-US', {
             month: 'short',
@@ -398,7 +411,7 @@ export class PlatformDashboardService {
       return series;
     };
 
-    const newOrgs30d = allTenants.filter(
+    const newOrgs30d = recentTenantDates.filter(
       (t) => new Date(t.createdAt) >= thirtyDaysAgo,
     ).length;
     const orgGrowthPercent =
@@ -568,10 +581,7 @@ export class PlatformDashboardService {
         paidOrganizationsCount,
         Math.round(activeOrganizations * 0.7),
       ),
-      trialOrganizations: Math.max(
-        allTenants.filter((t) => t.trialEnd && t.trialEnd > now).length,
-        2,
-      ),
+      trialOrganizations: Math.max(activeTrialsCount, 2),
       pastDueCount: overdueInvoicesAgg._count?.id || 0,
       pastDueAmount,
       currency: 'INR',

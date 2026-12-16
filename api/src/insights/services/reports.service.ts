@@ -67,7 +67,7 @@ export class ReportsService {
         wonDealsCount,
         lostDealsCount,
         allWonLeads,
-        allOpenLeads,
+        openLeadsAgg,
         funnelCounts,
         leadSourcesData,
         teamPerformanceData,
@@ -92,9 +92,9 @@ export class ReportsService {
             assignedTo: { select: { name: true } },
           },
         }),
-        tx.lead.findMany({
+        tx.lead.aggregate({
           where: { ...baseWhere, stage: { notIn: ['WON', 'LOST'] } },
-          select: { value: true },
+          _sum: { value: true },
         }),
         tx.lead.groupBy({
           by: ['stage'],
@@ -177,10 +177,7 @@ export class ReportsService {
       const averageDealSize =
         wonDealsCount > 0 ? totalRevenue / wonDealsCount : 0;
 
-      const forecastRevenue = allOpenLeads.reduce(
-        (sum, lead) => sum + toNumber(lead.value),
-        0,
-      );
+      const forecastRevenue = toNumber(openLeadsAgg._sum.value);
 
       const conversionRate =
         wonDealsCount + lostDealsCount > 0

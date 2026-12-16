@@ -225,14 +225,28 @@ export class SupportService {
             select: { id: true },
           });
 
-          for (const admin of superAdmins) {
-            await this.notificationsService.createNotification(
+          const adminIds = superAdmins.map((a) => a.id);
+          if (
+            typeof this.notificationsService.createNotificationsBatch ===
+            'function'
+          ) {
+            await this.notificationsService.createNotificationsBatch(
               tenantId,
-              admin.id,
+              adminIds,
               `New Support Ticket #${ticketId}`,
               `${userName} (${category}): ${subject.slice(0, 100)}`,
               'support',
             );
+          } else {
+            for (const admin of superAdmins) {
+              await this.notificationsService.createNotification(
+                tenantId,
+                admin.id,
+                `New Support Ticket #${ticketId}`,
+                `${userName} (${category}): ${subject.slice(0, 100)}`,
+                'support',
+              );
+            }
           }
         } catch (notifErr: any) {
           this.logger.warn(
@@ -493,16 +507,32 @@ export class SupportService {
             where: { isSuperAdmin: true, status: 'ACTIVE' },
             select: { id: true },
           });
-          for (const sa of superAdmins) {
+          const adminIds = superAdmins.map((sa) => sa.id);
+          if (
+            typeof this.notificationsService.createNotificationsBatch ===
+            'function'
+          ) {
             await this.notificationsService
-              .createNotification(
+              .createNotificationsBatch(
                 tenantId,
-                sa.id,
+                adminIds,
                 `New Reply on #${ticket.ticketNumber}`,
                 `${userName}: ${message.slice(0, 100)}`,
                 'support',
               )
               .catch(() => {});
+          } else {
+            for (const sa of superAdmins) {
+              await this.notificationsService
+                .createNotification(
+                  tenantId,
+                  sa.id,
+                  `New Reply on #${ticket.ticketNumber}`,
+                  `${userName}: ${message.slice(0, 100)}`,
+                  'support',
+                )
+                .catch(() => {});
+            }
           }
         }
       }

@@ -106,12 +106,26 @@ export class PlatformUsersService {
     return this.prisma.withTenantContext({ isSuperAdmin: true }, async (tx) => {
       const user = await tx.user.findUnique({
         where: { id },
-        include: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          status: true,
+          isSuperAdmin: true,
+          createdAt: true,
+          updatedAt: true,
           memberships: {
-            include: {
-              tenant: true,
-              role: { include: { permissions: true } },
-              department: true,
+            select: {
+              id: true,
+              tenantId: true,
+              status: true,
+              joinedAt: true,
+              tenant: {
+                select: { name: true, slug: true, status: true },
+              },
+              role: { select: { name: true } },
+              department: { select: { name: true } },
             },
           },
           _count: {

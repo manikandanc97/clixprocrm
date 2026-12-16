@@ -59,14 +59,19 @@ export function calculateInvoiceSummaryStats(
       bal > 0 &&
       inv.status !== 'PAID' &&
       inv.status !== 'CANCELLED' &&
-      inv.status !== 'VOID';
+      inv.status !== 'VOID' &&
+      inv.status !== 'REFUNDED';
 
     if (inv.status === 'PAID') {
       paidCount++;
     } else if (isOverdue) {
       overdueCount++;
       totalOverdue += bal;
-    } else if (inv.status !== 'CANCELLED' && inv.status !== 'VOID') {
+    } else if (
+      inv.status !== 'CANCELLED' &&
+      inv.status !== 'VOID' &&
+      inv.status !== 'REFUNDED'
+    ) {
       pendingCount++;
       totalPending += bal;
     }

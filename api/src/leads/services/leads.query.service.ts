@@ -48,46 +48,46 @@ export class LeadsQueryService {
       where.stage = stageQuery as LeadStage;
     }
 
-    const [leads, total] = await Promise.all([
-      this.prisma.withTenantContext({ tenantId }, (tx) =>
-        tx.lead.findMany({
-          where,
-          orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
-          skip,
-          take: limit,
-          select: {
-            id: true,
-            name: true,
-            company: true,
-            email: true,
-            phone: true,
-            source: true,
-            stage: true,
-            priority: true,
-            assignedToId: true,
-            value: true,
-            expectedCloseDate: true,
-            tags: true,
-            isConverted: true,
-            convertedAt: true,
-            customerId: true,
-            lastActivityAt: true,
-            createdAt: true,
-            updatedAt: true,
-            _count: { select: { notes: true, meetings: true } },
-            meetings: {
-              where: { startTime: { gte: new Date() } },
-              orderBy: { startTime: 'asc' },
-              take: 1,
-              select: { startTime: true, title: true },
+    const [leads, total] = await this.prisma.withTenantContext(
+      { tenantId },
+      (tx) =>
+        Promise.all([
+          tx.lead.findMany({
+            where,
+            orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
+            skip,
+            take: limit,
+            select: {
+              id: true,
+              name: true,
+              company: true,
+              email: true,
+              phone: true,
+              source: true,
+              stage: true,
+              priority: true,
+              assignedToId: true,
+              value: true,
+              expectedCloseDate: true,
+              tags: true,
+              isConverted: true,
+              convertedAt: true,
+              customerId: true,
+              lastActivityAt: true,
+              createdAt: true,
+              updatedAt: true,
+              _count: { select: { notes: true, meetings: true } },
+              meetings: {
+                where: { startTime: { gte: new Date() } },
+                orderBy: { startTime: 'asc' },
+                take: 1,
+                select: { startTime: true, title: true },
+              },
             },
-          },
-        }),
-      ),
-      this.prisma.withTenantContext({ tenantId }, (tx) =>
-        tx.lead.count({ where }),
-      ),
-    ]);
+          }),
+          tx.lead.count({ where }),
+        ]),
+    );
 
     // Decrypt PII fields
     const decryptedLeads = leads.map((lead) => ({

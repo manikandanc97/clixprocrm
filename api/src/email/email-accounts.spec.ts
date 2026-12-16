@@ -32,6 +32,22 @@ describe('EmailAccountsService & Security Tests', () => {
   const mockPrismaService = {
     withTenantContext: jest.fn(async (ctx, fn) => {
       const tx = {
+        tenantUser: {
+          findFirst: jest.fn(async ({ where }: any) => {
+            const memberships = [
+              { tenantId: TENANT_A, userId: USER_1 },
+              { tenantId: TENANT_A, userId: USER_2 },
+              { tenantId: TENANT_B, userId: 'tenant-b-user' },
+            ];
+            return memberships.some(
+              (membership) =>
+                membership.tenantId === where.tenantId &&
+                membership.userId === where.userId,
+            )
+              ? { id: 'membership-id' }
+              : null;
+          }),
+        },
         emailAccount: {
           findFirst: jest.fn(async ({ where }: any) => {
             return (
@@ -504,5 +520,16 @@ describe('EmailAccountsService & Security Tests', () => {
       },
     );
     expect(tenantBAccount.tenantId).toBe(TENANT_B);
+  });
+
+  it('13. rejects assigning a personal mailbox to a user outside the tenant', async () => {
+    await expect(
+      service.createAccount(TENANT_A, USER_1, true, {
+        email: 'external-user@example.com',
+        userId: 'user-from-another-tenant',
+      }),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(emailAccountsDb).toHaveLength(0);
   });
 });

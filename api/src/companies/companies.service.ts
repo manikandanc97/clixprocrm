@@ -28,38 +28,38 @@ export class CompaniesService {
 
     const where: Prisma.CompanyWhereInput = { tenantId, deletedAt: null };
 
-    const [companies, total] = await Promise.all([
-      this.prisma.withTenantContext({ tenantId }, (tx) =>
-        tx.company.findMany({
-          where,
-          orderBy: { createdAt: 'desc' },
-          skip,
-          take: limit,
-          select: {
-            id: true,
-            name: true,
-            industry: true,
-            website: true,
-            email: true,
-            phone: true,
-            address: true,
-            notes: true,
-            status: true,
-            createdAt: true,
-            updatedAt: true,
-            _count: {
-              select: {
-                customers: { where: { deletedAt: null } },
-                deals: true,
+    const [companies, total] = await this.prisma.withTenantContext(
+      { tenantId },
+      (tx) =>
+        Promise.all([
+          tx.company.findMany({
+            where,
+            orderBy: { createdAt: 'desc' },
+            skip,
+            take: limit,
+            select: {
+              id: true,
+              name: true,
+              industry: true,
+              website: true,
+              email: true,
+              phone: true,
+              address: true,
+              notes: true,
+              status: true,
+              createdAt: true,
+              updatedAt: true,
+              _count: {
+                select: {
+                  customers: { where: { deletedAt: null } },
+                  deals: true,
+                },
               },
             },
-          },
-        }),
-      ),
-      this.prisma.withTenantContext({ tenantId }, (tx) =>
-        tx.company.count({ where }),
-      ),
-    ]);
+          }),
+          tx.company.count({ where }),
+        ]),
+    );
 
     // Decrypt PII fields
     const decrypted = companies.map((c) => ({

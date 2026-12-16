@@ -39,7 +39,16 @@ export class PlatformOrganizationsService {
     const [tenants, total] = await Promise.all([
       this.prisma.tenant.findMany({
         where,
-        include: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          plan: true,
+          status: true,
+          currency: true,
+          timezone: true,
+          createdAt: true,
+          updatedAt: true,
           _count: {
             select: {
               users: true,

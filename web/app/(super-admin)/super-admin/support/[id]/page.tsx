@@ -1,17 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import React, { useState } from "react";
+import { useParams } from "next/navigation";
 import Link from "next/link";
-import {
-  fetchPlatformSupportTicketDetails,
-  updatePlatformSupportTicketStatus,
-  assignPlatformSupportTicket,
-  updatePlatformSupportTicket,
-  replyPlatformSupportTicket,
-  deletePlatformSupportTicket,
-  PlatformSupportTicket,
-} from "@/shared/lib/api/super-admin.api";
 import { useAuth } from "@/features/auth/components/auth-provider";
 import { CRMPageContainer, CRMActionMenu } from "@/shared/components/crm";
 import { formatTicketCode } from "@/shared/lib/ticket-utils";
@@ -26,89 +17,61 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/ui/select";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/shared/ui/dialog";
 import { toast } from "sonner";
-import { cn, formatBytes } from "@/shared/lib/utils";
+import { cn } from "@/shared/lib/utils";
 import { Loader2, ArrowLeft, MoreHorizontal } from "lucide-react";
 
 import {
   STATUS_CONFIG,
-  PRIORITY_CONFIG,
   CATEGORY_OPTIONS,
   TicketAttachmentList,
   TicketMessageItem,
 } from "@/features/help-center/components/ticket-shared";
 import { formatRelativeTime } from "@/shared/utils/formatters";
 import { UserAvatar } from "@/features/help-center/components/ticket-history/UserAvatar";
+import { useSuperAdminTicketDetail } from "./hooks/use-super-admin-ticket-detail";
+import {
+  TicketDeleteDialog,
+  TicketMediaPreviewDialog,
+  type TicketPreviewMedia,
+} from "./components/TicketDialogs";
 
 export default function SuperAdminTicketDetailPage() {
   const params = useParams();
-  const router = useRouter();
   const { user } = useAuth();
   const ticketId = params.id as string;
 
-  const [ticket, setTicket] = useState<PlatformSupportTicket | null>(null);
-  const [loading, setLoading] = useState(true);
+  const {
+    ticket,
+    loading,
+    isEditingSubject,
+    setIsEditingSubject,
+    subjectDraft,
+    setSubjectDraft,
+    savingSubject,
+    savingStatus,
+    savingPriority,
+    savingAssignee,
+    savingCategory,
+    replyText,
+    setReplyText,
+    isInternalNote,
+    setIsInternalNote,
+    sendingReply,
+    isDeleteDialogOpen,
+    setIsDeleteDialogOpen,
+    deletingTicket,
+    handleSaveSubject,
+    handleStatusChange,
+    handlePriorityChange,
+    handleAssigneeChange,
+    handleCategoryChange,
+    handleSendReply,
+    handleDeleteTicket,
+  } = useSuperAdminTicketDetail(ticketId);
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  // Inline Subject Editing
-  const [isEditingSubject, setIsEditingSubject] = useState(false);
-  const [subjectDraft, setSubjectDraft] = useState("");
-  const [savingSubject, setSavingSubject] = useState(false);
-
-  // Field Saving States for subtle feedback
-  const [savingStatus, setSavingStatus] = useState(false);
-  const [savingPriority, setSavingPriority] = useState(false);
-  const [savingAssignee, setSavingAssignee] = useState(false);
-  const [savingCategory, setSavingCategory] = useState(false);
-
-  // Reply Composer
-  const [replyText, setReplyText] = useState("");
-  const [isInternalNote, setIsInternalNote] = useState(false);
-  const [sendingReply, setSendingReply] = useState(false);
-
-  // Delete Confirmation Modal
-  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
-  const [deletingTicket, setDeletingTicket] = useState(false);
-
-  // Media Lightbox Preview
-  const [previewMedia, setPreviewMedia] = useState<{
-    filename: string;
-    url: string;
-    size?: number;
-    contentType?: string;
-    isImage: boolean;
-    isVideo: boolean;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!ticketId) return;
-    let active = true;
-    fetchPlatformSupportTicketDetails(ticketId)
-      .then((data) => {
-        if (!active) return;
-        setTicket(data);
-        setSubjectDraft(data.subject);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        console.error("Failed to load ticket:", err);
-        toast.error("Could not find ticket or load ticket thread.");
-        router.push("/super-admin/support");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [ticketId, router]);
+  const [previewMedia, setPreviewMedia] = useState<TicketPreviewMedia | null>(null);
 
   const copyId = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -116,165 +79,6 @@ export default function SuperAdminTicketDetailPage() {
     setCopiedId(id);
     toast.success(`Copied ticket #${id}`);
     setTimeout(() => setCopiedId(null), 2000);
-  };
-
-  // Inline Subject Save
-  const handleSaveSubject = async () => {
-    if (!ticket || !subjectDraft.trim() || subjectDraft.trim() === ticket.subject) {
-      setIsEditingSubject(false);
-      return;
-    }
-    try {
-      setSavingSubject(true);
-      const updated = await updatePlatformSupportTicket(ticket.id, {
-        subject: subjectDraft.trim(),
-      });
-      setTicket(updated);
-      setIsEditingSubject(false);
-      toast.success("Subject updated successfully");
-    } catch (err: unknown) {
-      console.error("Failed to update subject:", err);
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
-        (err as { message?: string })?.message ||
-        "Failed to update subject";
-      toast.error(msg);
-    } finally {
-      setSavingSubject(false);
-    }
-  };
-
-  // Inline Status Change
-  const handleStatusChange = async (newStatus: string) => {
-    if (!ticket || ticket.status === newStatus) return;
-    try {
-      setSavingStatus(true);
-      const updated = await updatePlatformSupportTicketStatus(ticket.id, newStatus);
-      setTicket(updated);
-      toast.success(`Status changed to ${STATUS_CONFIG[newStatus]?.label || newStatus}`);
-    } catch (err: unknown) {
-      console.error("Failed to update status:", err);
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
-        (err as { message?: string })?.message ||
-        "Failed to update status";
-      toast.error(msg);
-    } finally {
-      setSavingStatus(false);
-    }
-  };
-
-  // Inline Priority Change
-  const handlePriorityChange = async (newPriority: string) => {
-    if (!ticket || ticket.priority === newPriority) return;
-    try {
-      setSavingPriority(true);
-      const updated = await updatePlatformSupportTicket(ticket.id, {
-        priority: newPriority,
-      });
-      setTicket(updated);
-      toast.success(`Priority updated to ${PRIORITY_CONFIG[newPriority]?.label || newPriority}`);
-    } catch (err: unknown) {
-      console.error("Failed to update priority:", err);
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
-        (err as { message?: string })?.message ||
-        "Failed to update priority";
-      toast.error(msg);
-    } finally {
-      setSavingPriority(false);
-    }
-  };
-
-  // Inline Assignee Change
-  const handleAssigneeChange = async (newAssigneeId: string) => {
-    if (!ticket) return;
-    const targetId = newAssigneeId === "unassigned" ? null : newAssigneeId;
-    if (ticket.assignedToId === targetId) return;
-    try {
-      setSavingAssignee(true);
-      const updated = await assignPlatformSupportTicket(ticket.id, targetId);
-      setTicket(updated);
-      toast.success(targetId ? "Ticket assigned successfully" : "Ticket unassigned");
-    } catch (err: unknown) {
-      console.error("Failed to assign ticket:", err);
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
-        (err as { message?: string })?.message ||
-        "Failed to assign ticket";
-      toast.error(msg);
-    } finally {
-      setSavingAssignee(false);
-    }
-  };
-
-  // Inline Category Change
-  const handleCategoryChange = async (newCategory: string) => {
-    if (!ticket || ticket.category === newCategory) return;
-    try {
-      setSavingCategory(true);
-      const updated = await updatePlatformSupportTicket(ticket.id, {
-        category: newCategory,
-      });
-      setTicket(updated);
-      toast.success(`Category updated to ${newCategory}`);
-    } catch (err: unknown) {
-      console.error("Failed to update category:", err);
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
-        (err as { message?: string })?.message ||
-        "Failed to update category";
-      toast.error(msg);
-    } finally {
-      setSavingCategory(false);
-    }
-  };
-
-  // Send Reply or Internal Note
-  const handleSendReply = async () => {
-    if (!ticket || !replyText.trim()) return;
-    try {
-      setSendingReply(true);
-      const updated = await replyPlatformSupportTicket(
-        ticket.id,
-        replyText.trim(),
-        isInternalNote
-      );
-      setTicket(updated);
-      setReplyText("");
-      toast.success(
-        isInternalNote ? "Internal staff note recorded" : "Reply sent to customer"
-      );
-    } catch (err: unknown) {
-      console.error("Failed to send reply:", err);
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
-        (err as { message?: string })?.message ||
-        "Failed to send response";
-      toast.error(msg);
-    } finally {
-      setSendingReply(false);
-    }
-  };
-
-  // Delete Ticket
-  const handleDeleteTicket = async () => {
-    if (!ticket) return;
-    try {
-      setDeletingTicket(true);
-      await deletePlatformSupportTicket(ticket.id);
-      toast.success(`Ticket #${ticket.ticketNumber} permanently deleted`);
-      setIsDeleteDialogOpen(false);
-      router.push("/super-admin/support");
-    } catch (err: unknown) {
-      console.error("Failed to delete ticket:", err);
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
-        (err as { message?: string })?.message ||
-        "Failed to delete ticket";
-      toast.error(msg);
-      setDeletingTicket(false);
-    }
   };
 
   if (loading || !ticket) {
@@ -819,125 +623,18 @@ export default function SuperAdminTicketDetailPage() {
         </div>
       </div>
 
-      {/* ── MEDIA LIGHTBOX PREVIEW MODAL ── */}
-      <Dialog open={!!previewMedia} onOpenChange={(open) => !open && setPreviewMedia(null)}>
-        <DialogContent className="sm:max-w-3xl p-0 overflow-hidden bg-card/95 border-border rounded-2xl shadow-2xl backdrop-blur-xl">
-          <DialogHeader className="p-4 border-b border-border/60 flex flex-row items-center justify-between space-y-0">
-            <DialogTitle className="text-sm font-bold truncate pr-6 text-foreground flex items-center gap-2">
-              {previewMedia?.isVideo ? (
-                <AppIcon name="video" size={16} className="text-indigo-500" />
-              ) : (
-                <AppIcon name="image" size={16} className="text-emerald-500" />
-              )}
-              <span className="truncate">{previewMedia?.filename}</span>
-            </DialogTitle>
-            <DialogDescription className="sr-only">Attached media preview lightbox</DialogDescription>
-          </DialogHeader>
+      <TicketMediaPreviewDialog
+        previewMedia={previewMedia}
+        onClose={() => setPreviewMedia(null)}
+      />
 
-          <div className="p-4 flex items-center justify-center bg-black/5 dark:bg-black/60 min-h-[300px] max-h-[72vh] overflow-hidden select-none">
-            {previewMedia?.isVideo ? (
-              <video
-                src={previewMedia.url}
-                controls
-                autoPlay
-                className="max-h-[68vh] w-auto max-w-full rounded-xl shadow-2xl"
-              />
-            ) : previewMedia?.isImage ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={previewMedia.url}
-                alt={previewMedia.filename}
-                className="max-h-[68vh] w-auto max-w-full object-contain rounded-xl shadow-2xl"
-              />
-            ) : (
-              <div className="text-center py-10">
-                <AppIcon name="file" size={44} className="text-muted-foreground/40 mx-auto mb-2" />
-                <p className="text-xs text-muted-foreground">Preview not available for this file type.</p>
-              </div>
-            )}
-          </div>
-
-          <div className="p-3.5 bg-muted/40 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground px-5">
-            <span className="font-mono font-medium">
-              {previewMedia?.size ? formatBytes(previewMedia.size) : ""}
-            </span>
-            <div className="flex items-center gap-2">
-              <a
-                href={previewMedia?.url}
-                download={previewMedia?.filename}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary/90 transition-colors shadow-2xs"
-              >
-                <AppIcon name="download" size={13} className="text-primary-foreground" />
-                Download
-              </a>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPreviewMedia(null)}
-                className="h-8 text-xs cursor-pointer"
-              >
-                Close
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── DELETE TICKET CONFIRMATION MODAL ── */}
-      <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-        <DialogContent className="max-w-md p-6 rounded-2xl">
-          <DialogHeader className="pb-3">
-            <DialogTitle className="text-base font-bold text-destructive flex items-center gap-2">
-              <AppIcon name="alert" size={18} className="text-destructive" />
-              Delete Ticket #{ticket.ticketNumber}?
-            </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground pt-1.5 leading-relaxed">
-              Are you sure you want to permanently delete this support ticket? All messages, internal
-              notes, and uploaded attachments will be permanently removed. This action cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="p-3.5 bg-destructive/5 rounded-xl border border-destructive/20 text-xs text-foreground/80 space-y-1 my-1">
-            <p className="font-semibold text-foreground truncate">{ticket.subject}</p>
-            <p className="text-[11px] text-muted-foreground">
-              Submitted by {ticket.createdBy?.name || "Customer"} ({ticket.tenant?.name})
-            </p>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-border mt-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setIsDeleteDialogOpen(false)}
-              disabled={deletingTicket}
-              className="text-xs h-8 cursor-pointer"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={handleDeleteTicket}
-              disabled={deletingTicket}
-              className="text-xs h-8 gap-1.5 font-semibold cursor-pointer group"
-            >
-              {deletingTicket ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Deleting...
-                </>
-              ) : (
-                <>
-                  <AppIcon name="trash" size={14} className="text-destructive-foreground" /> Delete Permanently
-                </>
-              )}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <TicketDeleteDialog
+        ticket={ticket}
+        open={isDeleteDialogOpen}
+        onOpenChange={setIsDeleteDialogOpen}
+        deletingTicket={deletingTicket}
+        onConfirm={handleDeleteTicket}
+      />
     </CRMPageContainer>
   );
 }
