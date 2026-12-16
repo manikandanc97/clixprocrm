@@ -1,6 +1,6 @@
 // Mock ESM packages before any imports
 jest.mock('ai', () => ({
-  tool: jest.fn((opts: any) => opts),
+  tool: jest.fn((opts: unknown) => opts),
   streamText: jest.fn(),
   generateText: jest.fn(),
 }));
@@ -8,7 +8,16 @@ jest.mock('@ai-sdk/google', () => ({
   createGoogleGenerativeAI: jest.fn(() => jest.fn()),
 }));
 jest.mock('zod', () => {
-  const schema: any = {
+  interface MockZodSchema {
+    optional: () => MockZodSchema;
+    describe: () => MockZodSchema;
+    object: () => MockZodSchema;
+    string: () => MockZodSchema;
+    number: () => MockZodSchema;
+    boolean: () => MockZodSchema;
+    enum: () => MockZodSchema;
+  }
+  const schema: MockZodSchema = {
     optional: () => schema,
     describe: () => schema,
     object: () => schema,
@@ -20,6 +29,8 @@ jest.mock('zod', () => {
   return { z: schema };
 });
 
+import type { ExecutionContext } from '@nestjs/common';
+import type { PrismaService } from './prisma.service';
 import { TasksExportService } from '../activities/services/tasks.export.service';
 import { RoleStatsService } from '../admin/services/role-stats.service';
 import { AuthService } from '../auth/auth.service';
@@ -229,41 +240,49 @@ function buildModelMocks() {
 }
 
 describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () => {
-  let mockPrisma: any;
-  let mockTx: any;
+  type MockTx = ReturnType<typeof buildModelMocks>;
+  type MockPrisma = MockTx & { withTenantContext: jest.Mock };
+  let mockPrisma: MockPrisma;
+  let prismaAsService: PrismaService;
+  let mockTx: MockTx;
   let encService: EncryptionService;
 
   beforeEach(() => {
     mockTx = buildModelMocks();
-    mockPrisma = buildModelMocks();
-
-    mockPrisma.withTenantContext = jest.fn(
-      async (opts: any, callback: (tx: any) => Promise<any>) => {
-        return callback(mockTx);
-      },
-    );
+    mockPrisma = {
+      ...buildModelMocks(),
+      withTenantContext: jest.fn(
+        (_opts: unknown, callback: (tx: MockTx) => Promise<unknown>) => {
+          return callback(mockTx);
+        },
+      ),
+    };
+    prismaAsService = mockPrisma as unknown as PrismaService;
 
     encService = {
-      encrypt: jest.fn((v) => (v ? `enc_${v}` : v)),
-      decrypt: jest.fn((v) =>
+      encrypt: jest.fn((v: string) => (v ? `enc_${v}` : v)),
+      decrypt: jest.fn((v: string) =>
         v && v.startsWith('enc_') ? v.replace('enc_', '') : v,
       ),
-      hash: jest.fn((v) => (v ? `hash_${v}` : v)),
-      encryptWithHash: jest.fn((v) => ({
+      hash: jest.fn((v: string) => (v ? `hash_${v}` : v)),
+      encryptWithHash: jest.fn((v: string) => ({
         encrypted: `enc_${v}`,
         hash: `hash_${v}`,
       })),
-      decryptOrPassthrough: jest.fn((v) =>
+      decryptOrPassthrough: jest.fn((v: string) =>
         v && v.startsWith('enc_') ? v.replace('enc_', '') : v,
       ),
-    } as any;
+    } as unknown as EncryptionService;
   });
 
   describe('1. TenantGuard & Normal User Discovery Bootstrap', () => {
     it('should query user memberships in userId-scoped tenant context (without superadmin flag)', async () => {
-      const guard = new TenantGuard(mockPrisma, new TenantContextService());
+      const guard = new TenantGuard(
+        prismaAsService,
+        new TenantContextService(),
+      );
 
-      const mockExecutionContext: any = {
+      const mockExecutionContext = {
         switchToHttp: () => ({
           getRequest: () => ({
             user: { id: 'user-normal-1' },
@@ -286,7 +305,9 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
         ],
       });
 
-      const allowed = await guard.canActivate(mockExecutionContext);
+      const allowed = await guard.canActivate(
+        mockExecutionContext as unknown as ExecutionContext,
+      );
       expect(allowed).toBe(true);
 
       // Verify withTenantContext was invoked with userId
@@ -307,16 +328,16 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
 
     beforeEach(() => {
       authService = new AuthService(
-        mockPrisma,
+        prismaAsService,
         {
           processAndUploadLogo: jest.fn(),
           processAndUploadAvatar: jest.fn(),
-        } as any,
+        } as unknown as ConstructorParameters<typeof AuthService>[1],
         {
           isQueueAvailable: jest.fn().mockReturnValue(true),
           enqueueBrandingMedia: jest.fn(),
           enqueueAvatarMedia: jest.fn(),
-        } as any,
+        } as unknown as ConstructorParameters<typeof AuthService>[2],
       );
     });
 
@@ -384,7 +405,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     let service: CompaniesService;
 
     beforeEach(() => {
-      service = new CompaniesService(mockPrisma, encService);
+      service = new CompaniesService(prismaAsService, encService);
     });
 
     it('getCompanies executes within tenantId context', async () => {
@@ -419,7 +440,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     let service: NotificationsService;
 
     beforeEach(() => {
-      service = new NotificationsService(mockPrisma);
+      service = new NotificationsService(prismaAsService);
     });
 
     it('getNotifications scopes queries strictly by tenantId and userId', async () => {
@@ -450,12 +471,14 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     let service: SearchService;
 
     beforeEach(() => {
-      service = new SearchService(mockPrisma, encService, {
-        buildScopeWhereClause: jest.fn().mockImplementation((ctx) => ({
-          tenantId: ctx.tenantId,
-          deletedAt: null,
-        })),
-      } as any);
+      service = new SearchService(prismaAsService, encService, {
+        buildScopeWhereClause: jest
+          .fn()
+          .mockImplementation((ctx: { tenantId: string }) => ({
+            tenantId: ctx.tenantId,
+            deletedAt: null,
+          })),
+      } as unknown as ConstructorParameters<typeof SearchService>[2]);
     });
 
     it('globalSearch executes all entity lookups inside withTenantContext', async () => {
@@ -483,7 +506,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     let service: LeadsImportService;
 
     beforeEach(() => {
-      service = new LeadsImportService(mockPrisma, encService);
+      service = new LeadsImportService(prismaAsService, encService);
     });
 
     it('bulkImportLeads executes within tenantId context', async () => {
@@ -509,7 +532,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     let service: TasksExportService;
 
     beforeEach(() => {
-      service = new TasksExportService(mockPrisma);
+      service = new TasksExportService(prismaAsService);
     });
 
     it('exportTasks executes within tenantId context', async () => {
@@ -526,7 +549,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
 
   describe('8. RoleStatsService & AnalyticsInsightsService', () => {
     it('getRoleManagementStats executes within tenant context', async () => {
-      const service = new RoleStatsService(mockPrisma);
+      const service = new RoleStatsService(prismaAsService);
       await service.getRoleManagementStats('tenant-stats-1');
 
       expect(mockPrisma.withTenantContext).toHaveBeenCalledWith(
@@ -537,7 +560,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     });
 
     it('getAiInsights executes within tenant context', async () => {
-      const service = new AnalyticsInsightsService(mockPrisma);
+      const service = new AnalyticsInsightsService(prismaAsService);
       mockTx.lead.findMany.mockResolvedValue([]);
       mockTx.task.findMany.mockResolvedValue([]);
 
@@ -552,7 +575,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
 
   describe('9. Super Admin Platform Services', () => {
     it('PlatformDashboardService queries platform overview metrics', async () => {
-      const service = new PlatformDashboardService(mockPrisma);
+      const service = new PlatformDashboardService(prismaAsService);
       mockPrisma.tenant.findMany.mockResolvedValue([]);
       mockPrisma.auditLog.findMany.mockResolvedValue([]);
       mockPrisma.tenant.groupBy.mockResolvedValue([]);
@@ -563,7 +586,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     });
 
     it('PlatformAnalyticsService executes in isSuperAdmin: true context', async () => {
-      const service = new PlatformAnalyticsService(mockPrisma);
+      const service = new PlatformAnalyticsService(prismaAsService);
       mockTx.tenant.findMany.mockResolvedValue([]);
       mockTx.tenant.groupBy.mockResolvedValue([]);
 
@@ -576,7 +599,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
     });
 
     it('PlatformOrganizationsService createOrganization executes in isSuperAdmin: true context', async () => {
-      const service = new PlatformOrganizationsService(mockPrisma);
+      const service = new PlatformOrganizationsService(prismaAsService);
       mockTx.tenant.findUnique.mockResolvedValue(null);
       mockTx.tenant.create.mockResolvedValue({
         id: 'ten-1',

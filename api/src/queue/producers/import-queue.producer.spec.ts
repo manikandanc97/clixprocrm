@@ -1,3 +1,4 @@
+import type { Queue } from 'bullmq';
 import { IMPORT_JOB_NAMES } from '../interfaces/import-jobs';
 import {
   IMPORT_DEFAULT_JOB_OPTS,
@@ -6,18 +7,23 @@ import {
 
 describe('ImportQueueProducer Suite', () => {
   let producer: ImportQueueProducer;
-  let mockQueue: any;
+  let mockQueue: { add: jest.Mock };
 
   beforeEach(() => {
     mockQueue = {
-      add: jest.fn().mockImplementation(async (name, data, opts) => ({
-        id: opts?.jobId || 'mock-job-id-123',
-        name,
-        data,
-        opts,
-      })),
+      add: jest
+        .fn()
+        .mockImplementation(
+          (name: string, data: unknown, opts?: { jobId?: string }) =>
+            Promise.resolve({
+              id: opts?.jobId || 'mock-job-id-123',
+              name,
+              data,
+              opts,
+            }),
+        ),
     };
-    producer = new ImportQueueProducer(mockQueue);
+    producer = new ImportQueueProducer(mockQueue as unknown as Queue);
   });
 
   it('should indicate queue is available when injected', () => {
@@ -56,12 +62,12 @@ describe('ImportQueueProducer Suite', () => {
           duplicateStrategy: 'skip',
           importBatchId: 'batch-001',
           correlationId: 'corr-imp-1',
-          timestamp: expect.any(String),
+          timestamp: expect.any(String) as unknown,
           jobId: 'leads-import:tenant-abc:batch-001',
           leads: expect.arrayContaining([
-            expect.objectContaining({ email: 'alice@example.com' }),
-            expect.objectContaining({ email: 'bob@example.com' }),
-          ]),
+            expect.objectContaining({ email: 'alice@example.com' }) as unknown,
+            expect.objectContaining({ email: 'bob@example.com' }) as unknown,
+          ]) as unknown,
         }),
         expect.objectContaining({
           attempts: IMPORT_DEFAULT_JOB_OPTS.attempts,
@@ -84,8 +90,8 @@ describe('ImportQueueProducer Suite', () => {
           tenantId: 'system',
           userId: 'system',
           duplicateStrategy: 'create',
-          correlationId: expect.any(String),
-          jobId: expect.stringMatching(/^leads-import:system:/),
+          correlationId: expect.any(String) as unknown,
+          jobId: expect.stringMatching(/^leads-import:system:/) as unknown,
         }),
         expect.any(Object),
       );

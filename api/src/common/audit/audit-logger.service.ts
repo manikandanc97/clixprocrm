@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { AuditLog, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { getErrorMessage } from '../types/error.types';
 import { sanitizeAuditDetails } from '../utils/audit-sanitizer.util';
 import {
   AuditLogSealInput,
@@ -14,7 +16,7 @@ export interface CreateAuditLogDto {
   targetUserId?: string | null;
   action: string;
   module?: string | null;
-  details?: Record<string, any> | null;
+  details?: Record<string, unknown> | null;
   ipAddress?: string | null;
   userAgent?: string | null;
 }
@@ -36,24 +38,29 @@ export class AuditLoggerService {
    * Concurrency-safe, cryptographically sealed AuditLog creation.
    * Uses PostgreSQL advisory locks per chain (tenant or platform) to ensure atomic hash linking.
    */
-  async log(dto: CreateAuditLogDto, customTx?: any): Promise<any> {
+  async log(
+    dto: CreateAuditLogDto,
+    customTx?: Prisma.TransactionClient,
+  ): Promise<AuditLog> {
     const tenantId = dto.tenantId || null;
     const sanitizedDetails = dto.details
       ? sanitizeAuditDetails(dto.details)
       : null;
     const chainKey = `audit_chain_${tenantId || 'platform'}`;
 
-    const executeWithChainLock = async (tx: any) => {
+    const executeWithChainLock = async (
+      tx: Prisma.TransactionClient,
+    ): Promise<AuditLog> => {
       // 1. Acquire PostgreSQL transaction-level advisory lock on this chain
       try {
         await tx.$executeRawUnsafe(
           `SELECT pg_advisory_xact_lock(hashtext($1));`,
           chainKey,
         );
-      } catch (lockErr: any) {
+      } catch (lockErr: unknown) {
         // Fallback for in-memory / mock testing environments where pg_advisory_xact_lock is unavailable
         this.logger.debug(
-          `Advisory lock notice for ${chainKey}: ${lockErr?.message || lockErr}`,
+          `Advisory lock notice for ${chainKey}: ${getErrorMessage(lockErr)}`,
         );
       }
 
@@ -92,7 +99,7 @@ export class AuditLoggerService {
           targetUserId: dto.targetUserId || null,
           action: dto.action,
           module: dto.module || null,
-          details: sanitizedDetails,
+          details: sanitizedDetails ?? undefined,
           ipAddress: dto.ipAddress || null,
           userAgent: dto.userAgent || null,
           previousHash,
@@ -111,9 +118,9 @@ export class AuditLoggerService {
               nextAttemptAt: new Date(),
             },
           });
-        } catch (outboxErr: any) {
+        } catch (outboxErr: unknown) {
           this.logger.warn(
-            `Outbox creation notice: ${outboxErr?.message || outboxErr}`,
+            `Outbox creation notice: ${getErrorMessage(outboxErr)}`,
           );
         }
       }
@@ -147,8 +154,7 @@ export class AuditLoggerService {
     let expectedPreviousHash: string | null = null;
     let checkedRecords = 0;
 
-    for (const rawRecord of records) {
-      const record: any = rawRecord;
+    for (const record of records) {
       checkedRecords++;
 
       // 1. Check previousHash chain link

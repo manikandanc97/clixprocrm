@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as path from 'path';
+import { getErrorMessage } from '../types/error.types';
 
 export interface UploadAttachmentResult {
   storageUrl: string;
@@ -71,9 +72,9 @@ export class StorageService {
         }
       }
       this.bucketChecked = true;
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Storage attachments bucket initialization notice: ${err?.message || err}`,
+        `Storage attachments bucket initialization notice: ${getErrorMessage(err)}`,
       );
       this.bucketChecked = true;
     }
@@ -155,9 +156,9 @@ export class StorageService {
 
       const supabase = this.getSupabase();
       await supabase.storage.from(ATTACHMENTS_BUCKET).remove([cleanPath]);
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Failed to delete storage file ${storagePath}: ${err?.message || err}`,
+        `Failed to delete storage file ${storagePath}: ${getErrorMessage(err)}`,
       );
     }
   }
@@ -181,9 +182,9 @@ export class StorageService {
         }
       }
       this.privateBucketChecked = true;
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Private documents bucket initialization notice: ${err?.message || err}`,
+        `Private documents bucket initialization notice: ${getErrorMessage(err)}`,
       );
       this.privateBucketChecked = true;
     }

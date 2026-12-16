@@ -1,11 +1,41 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import type { Redis } from '@upstash/redis';
 import * as nodemailer from 'nodemailer';
 import { EmailQueueProducer } from '../../queue/producers/email-queue.producer';
+import { getErrorMessage } from '../types/error.types';
 import { getSharedRedisClient } from '../utils/rate-limit.util';
 
-export function escapeHtml(str: any): string {
+type RedisSetClient = Pick<Redis, 'set'>;
+
+function extractMessageId(info: unknown): string | undefined {
+  if (
+    info &&
+    typeof info === 'object' &&
+    'messageId' in info &&
+    typeof (info as { messageId?: unknown }).messageId === 'string'
+  ) {
+    return (info as { messageId: string }).messageId;
+  }
+  return undefined;
+}
+
+export function escapeHtml(str: unknown): string {
   if (str === null || str === undefined) return '';
-  return String(str)
+  let raw: string;
+  if (typeof str === 'string') {
+    raw = str;
+  } else if (
+    typeof str === 'number' ||
+    typeof str === 'boolean' ||
+    typeof str === 'bigint'
+  ) {
+    raw = String(str);
+  } else if (typeof str === 'object') {
+    raw = JSON.stringify(str);
+  } else {
+    raw = '';
+  }
+  return raw
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -57,10 +87,10 @@ export interface NewDeviceAlertPayload {
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
   private transporter: nodemailer.Transporter;
-  private customRedisClient?: any;
+  private customRedisClient?: RedisSetClient | null;
 
   constructor(
-    @Optional() customRedisClient?: any,
+    @Optional() customRedisClient?: RedisSetClient | null,
     @Optional() private readonly emailQueueProducer?: EmailQueueProducer,
   ) {
     this.customRedisClient = customRedisClient;
@@ -118,9 +148,9 @@ export class EmailService {
       // If key did not exist, Upstash Redis returns 'OK' (truthy) -> send alert
       // If key already exists, returns null (falsy) -> suppress duplicate alert
       return Boolean(result);
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Redis error during alert deduplication check: ${err?.message || err}. Suppressing alert to prevent spam.`,
+        `Redis error during alert deduplication check: ${getErrorMessage(err)}. Suppressing alert to prevent spam.`,
       );
       return false;
     }
@@ -170,9 +200,9 @@ export class EmailService {
         if (queueResult.enqueued) {
           return { success: true, messageId: queueResult.jobId };
         }
-      } catch (queueErr: any) {
+      } catch (queueErr: unknown) {
         this.logger.warn(
-          `Queue dispatch failed, falling back to direct delivery: ${queueErr?.message || queueErr}`,
+          `Queue dispatch failed, falling back to direct delivery: ${getErrorMessage(queueErr)}`,
         );
       }
     }
@@ -262,7 +292,7 @@ export class EmailService {
     `;
 
     try {
-      const info = await this.transporter.sendMail({
+      const info: unknown = await this.transporter.sendMail({
         from:
           process.env.SMTP_FROM ||
           '"ClixProCRM Security" <no-reply@clixprocrm.com>',
@@ -271,15 +301,17 @@ export class EmailService {
         html: htmlContent,
       });
 
+      const messageId = extractMessageId(info);
       this.logger.log(
-        `New device security alert sent successfully (ID: ${info?.messageId || 'sent'})`,
+        `New device security alert sent successfully (ID: ${messageId || 'sent'})`,
       );
-      return { success: true, messageId: info?.messageId };
-    } catch (err: any) {
+      return { success: true, messageId };
+    } catch (err: unknown) {
+      const message = getErrorMessage(err);
       this.logger.warn(
-        `Failed to deliver new device security alert email: ${err?.message || err}`,
+        `Failed to deliver new device security alert email: ${message}`,
       );
-      return { success: false, error: err?.message || 'SMTP delivery failure' };
+      return { success: false, error: message || 'SMTP delivery failure' };
     }
   }
 
@@ -302,18 +334,18 @@ export class EmailService {
     }
 
     try {
-      const info = await this.transporter.sendMail({
+      const info: unknown = await this.transporter.sendMail({
         from:
-          process.env.SMTP_FROM ||
-          '"ClixPro CRM" <no-reply@clixprocrm.com>',
+          process.env.SMTP_FROM || '"ClixPro CRM" <no-reply@clixprocrm.com>',
         to,
         subject,
         html,
       });
-      return { success: true, messageId: info?.messageId };
-    } catch (err: any) {
-      this.logger.warn(`Failed to deliver email to ${to}: ${err?.message || err}`);
-      return { success: false, error: err?.message || 'SMTP delivery failure' };
+      return { success: true, messageId: extractMessageId(info) };
+    } catch (err: unknown) {
+      const message = getErrorMessage(err);
+      this.logger.warn(`Failed to deliver email to ${to}: ${message}`);
+      return { success: false, error: message || 'SMTP delivery failure' };
     }
   }
 }

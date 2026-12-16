@@ -1,13 +1,23 @@
+import type { Job } from 'bullmq';
+import type { PrismaService } from '../../prisma/prisma.service';
+import type { BrandingService } from '../../workspace/services/branding.service';
 import {
   BrandingMediaJobPayload,
   MEDIA_JOB_NAMES,
+  type MediaJobPayload,
 } from '../interfaces/media-jobs';
 import { MediaQueueProcessor } from './media-queue.processor';
 
 describe('MediaQueueProcessor Suite', () => {
   let processor: MediaQueueProcessor;
-  let mockBrandingService: any;
-  let mockPrisma: any;
+  let mockBrandingService: {
+    processPersistedLogo: jest.Mock;
+    processPersistedAvatar: jest.Mock;
+  };
+  let mockPrisma: {
+    user: { update: jest.Mock };
+    withTenantContext: jest.Mock;
+  };
 
   beforeEach(() => {
     mockBrandingService = {
@@ -34,32 +44,40 @@ describe('MediaQueueProcessor Suite', () => {
       },
       withTenantContext: jest
         .fn()
-        .mockImplementation(async (options, callback) => {
-          const tx = {
-            tenant: {
-              update: jest.fn().mockResolvedValue({
-                id: options.tenantId,
-                logo: 'https://example.com/storage/workspace-logos/tenant-test/logo.webp?v=12345',
-                brandPrimaryColor: '#2563eb',
-              }),
-            },
-            user: {
-              update: jest.fn().mockResolvedValue({
-                id: options.userId,
-                avatar:
-                  'https://example.com/storage/workspace-logos/avatars/usr-123/avatar.webp?v=12345',
-              }),
-            },
-          };
-          return callback(tx);
-        }),
+        .mockImplementation(
+          (
+            options: { tenantId?: string; userId?: string },
+            callback: (tx: unknown) => unknown,
+          ) => {
+            const tx = {
+              tenant: {
+                update: jest.fn().mockResolvedValue({
+                  id: options.tenantId,
+                  logo: 'https://example.com/storage/workspace-logos/tenant-test/logo.webp?v=12345',
+                  brandPrimaryColor: '#2563eb',
+                }),
+              },
+              user: {
+                update: jest.fn().mockResolvedValue({
+                  id: options.userId,
+                  avatar:
+                    'https://example.com/storage/workspace-logos/avatars/usr-123/avatar.webp?v=12345',
+                }),
+              },
+            };
+            return callback(tx);
+          },
+        ),
     };
 
-    processor = new MediaQueueProcessor(mockBrandingService, mockPrisma);
+    processor = new MediaQueueProcessor(
+      mockBrandingService as unknown as BrandingService,
+      mockPrisma as unknown as PrismaService,
+    );
   });
 
   it('should successfully process valid branding media job within tenant context', async () => {
-    const job: any = {
+    const job = {
       name: MEDIA_JOB_NAMES.PROCESS_BRANDING,
       id: 'job-media-1',
       data: {
@@ -76,9 +94,13 @@ describe('MediaQueueProcessor Suite', () => {
         timestamp: new Date().toISOString(),
         jobId: 'branding-media:tenant-test:staging_raw:PROCESS_WORKSPACE_LOGO',
       } as BrandingMediaJobPayload,
-    };
+    } as unknown as Job<MediaJobPayload>;
 
-    const result = await processor.process(job);
+    const result = (await processor.process(job)) as {
+      success?: boolean;
+      skipped?: boolean;
+      [key: string]: unknown;
+    };
 
     expect(mockBrandingService.processPersistedLogo).toHaveBeenCalledWith(
       'tenant-test',
@@ -98,14 +120,14 @@ describe('MediaQueueProcessor Suite', () => {
   });
 
   it('should fail and re-throw if tenantId is missing', async () => {
-    const job: any = {
+    const job = {
       name: MEDIA_JOB_NAMES.PROCESS_BRANDING,
       id: 'job-missing-tenant',
       data: {
         mediaReference: 'staging/raw-logo.png',
         storagePath: 'staging/raw-logo.png',
-      } as any,
-    };
+      },
+    } as unknown as Job<MediaJobPayload>;
 
     await expect(processor.process(job)).rejects.toThrow(
       'Tenant context missing: tenantId is required for multi-tenant media processing',
@@ -113,14 +135,14 @@ describe('MediaQueueProcessor Suite', () => {
   });
 
   it('should fail and re-throw if storagePath is missing', async () => {
-    const job: any = {
+    const job = {
       name: MEDIA_JOB_NAMES.PROCESS_BRANDING,
       id: 'job-missing-path',
       data: {
         tenantId: 'tenant-test',
         mediaReference: 'staging/raw-logo.png',
-      } as any,
-    };
+      },
+    } as unknown as Job<MediaJobPayload>;
 
     await expect(processor.process(job)).rejects.toThrow(
       'Storage reference missing: storagePath is required to retrieve persisted raw media',
@@ -132,15 +154,15 @@ describe('MediaQueueProcessor Suite', () => {
       new Error('Sharp decompression error: invalid image buffer'),
     );
 
-    const job: any = {
+    const job = {
       name: MEDIA_JOB_NAMES.PROCESS_BRANDING,
       id: 'job-fail-processing',
       data: {
         tenantId: 'tenant-test',
         storagePath: 'staging/corrupt-image.png',
         operation: 'PROCESS_WORKSPACE_LOGO',
-      } as any,
-    };
+      },
+    } as unknown as Job<MediaJobPayload>;
 
     await expect(processor.process(job)).rejects.toThrow(
       'Sharp decompression error: invalid image buffer',
@@ -148,13 +170,17 @@ describe('MediaQueueProcessor Suite', () => {
   });
 
   it('should handle unknown job names gracefully without throwing', async () => {
-    const job: any = {
+    const job = {
       name: 'unsupported-media-operation',
       id: 'job-unknown',
-      data: { tenantId: 'tenant-test' } as any,
-    };
+      data: { tenantId: 'tenant-test' },
+    } as unknown as Job<MediaJobPayload>;
 
-    const result = await processor.process(job);
+    const result = (await processor.process(job)) as {
+      success?: boolean;
+      skipped?: boolean;
+      [key: string]: unknown;
+    };
     expect(result).toEqual({
       skipped: true,
       reason: 'Unknown job type: unsupported-media-operation',
@@ -162,18 +188,18 @@ describe('MediaQueueProcessor Suite', () => {
   });
 
   it('should remain idempotent when processing identical jobs consecutively', async () => {
-    const job: any = {
+    const job = {
       name: MEDIA_JOB_NAMES.PROCESS_BRANDING,
       id: 'job-idempotent',
       data: {
         tenantId: 'tenant-idempotent',
         storagePath: 'staging/tenant-idempotent/raw-logo.png',
         operation: 'PROCESS_WORKSPACE_LOGO',
-      } as any,
-    };
+      },
+    } as unknown as Job<MediaJobPayload>;
 
-    const result1 = await processor.process(job);
-    const result2 = await processor.process(job);
+    const result1 = (await processor.process(job)) as { success?: boolean };
+    const result2 = (await processor.process(job)) as { success?: boolean };
 
     expect(result1.success).toBe(true);
     expect(result2.success).toBe(true);
@@ -183,7 +209,7 @@ describe('MediaQueueProcessor Suite', () => {
 
   describe('handleAvatarMedia', () => {
     it('should successfully process valid avatar media job within tenant context', async () => {
-      const job: any = {
+      const job = {
         name: MEDIA_JOB_NAMES.PROCESS_AVATAR,
         id: 'job-avatar-1',
         data: {
@@ -200,9 +226,13 @@ describe('MediaQueueProcessor Suite', () => {
           timestamp: new Date().toISOString(),
           jobId: 'avatar-media:usr-123:staging_raw:PROCESS_USER_AVATAR',
         },
-      };
+      } as unknown as Job<MediaJobPayload>;
 
-      const result = await processor.process(job);
+      const result = (await processor.process(job)) as {
+        success?: boolean;
+        skipped?: boolean;
+        [key: string]: unknown;
+      };
 
       expect(mockBrandingService.processPersistedAvatar).toHaveBeenCalledWith(
         'usr-123',
@@ -224,7 +254,7 @@ describe('MediaQueueProcessor Suite', () => {
     });
 
     it('should fall back to direct prisma user update if tenantId is system or absent', async () => {
-      const job: any = {
+      const job = {
         name: MEDIA_JOB_NAMES.PROCESS_AVATAR,
         id: 'job-avatar-system',
         data: {
@@ -233,9 +263,13 @@ describe('MediaQueueProcessor Suite', () => {
           storagePath: 'staging/avatars/usr-super/raw-avatar.png',
           operation: 'PROCESS_USER_AVATAR',
         },
-      };
+      } as unknown as Job<MediaJobPayload>;
 
-      const result = await processor.process(job);
+      const result = (await processor.process(job)) as {
+        success?: boolean;
+        skipped?: boolean;
+        [key: string]: unknown;
+      };
 
       expect(mockPrisma.user.update).toHaveBeenCalledWith({
         where: { id: 'usr-super' },
@@ -248,14 +282,14 @@ describe('MediaQueueProcessor Suite', () => {
     });
 
     it('should fail and re-throw if userId is missing', async () => {
-      const job: any = {
+      const job = {
         name: MEDIA_JOB_NAMES.PROCESS_AVATAR,
         id: 'job-missing-user',
         data: {
           storagePath: 'staging/avatars/usr-123/raw.png',
           operation: 'PROCESS_USER_AVATAR',
         },
-      };
+      } as unknown as Job<MediaJobPayload>;
 
       await expect(processor.process(job)).rejects.toThrow(
         'User context missing: userId is required for avatar media processing',
@@ -263,14 +297,14 @@ describe('MediaQueueProcessor Suite', () => {
     });
 
     it('should fail and re-throw if storagePath is missing for avatar', async () => {
-      const job: any = {
+      const job = {
         name: MEDIA_JOB_NAMES.PROCESS_AVATAR,
         id: 'job-missing-avatar-path',
         data: {
           userId: 'usr-123',
           operation: 'PROCESS_USER_AVATAR',
         },
-      };
+      } as unknown as Job<MediaJobPayload>;
 
       await expect(processor.process(job)).rejects.toThrow(
         'Storage reference missing: storagePath is required to retrieve persisted raw avatar',

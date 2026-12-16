@@ -388,7 +388,9 @@ describe('Phase 7: Backend Query & Performance Optimization Regression', () => {
         _sum: { amount: true },
       });
       expect(tx.payment.findMany).not.toHaveBeenCalled();
-      const invoiceUpdate = tx.invoice.update.mock.calls[0][0] as {
+      const invoiceUpdate = (
+        tx.invoice.update.mock.calls[0] as unknown[]
+      )[0] as {
         where: { id: string; tenantId: string };
         data: {
           paidAmount: Prisma.Decimal;

@@ -3,7 +3,9 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import type { PrismaService } from '../prisma/prisma.service';
 import { getSessionTimeoutConfig } from '../common/utils/session-config.util';
+import type { AuthenticatedRequest } from '../common/types/request.types';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { SessionsController } from './sessions.controller';
@@ -15,21 +17,44 @@ import {
   setSupabaseClient,
 } from './supabase.guard';
 
+interface MockSessionRow {
+  id: string;
+  userId?: string;
+  sessionId?: string;
+  createdAt?: Date;
+  lastActiveAt?: Date;
+  expiresAt?: Date | null;
+  revokedAt?: Date | null;
+  [key: string]: unknown;
+}
+
 describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', () => {
+  type AuthArgs = ConstructorParameters<typeof AuthService>;
   let sessionsService: SessionsService;
   let sessionsController: SessionsController;
   let supabaseAuthGuard: SupabaseAuthGuard;
   let authService: AuthService;
   let authController: AuthController;
-  let mockPrisma: any;
-  let mockBrandingService: any;
-  let mockSessions: any[];
+  let mockPrisma: {
+    userSession: {
+      findMany: jest.Mock;
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+      create: jest.Mock;
+    };
+    auditLog: { create: jest.Mock };
+    user: { update: jest.Mock; findUnique: jest.Mock };
+  };
+  let mockBrandingService: Record<string, unknown>;
+  let mockSessions: MockSessionRow[];
 
   function createMockContext(
     token: string,
     userAgent = 'Chrome',
   ): ExecutionContext {
-    const request: any = {
+    const request: Record<string, unknown> = {
       headers: {
         authorization: `Bearer ${token}`,
         'user-agent': userAgent,
@@ -40,10 +65,10 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
       switchToHttp: () => ({
         getRequest: () => request,
       }),
-    } as any;
+    } as unknown as ExecutionContext;
   }
 
-  function createValidTestJwt(payloadObj: Record<string, any>): string {
+  function createValidTestJwt(payloadObj: Record<string, unknown>): string {
     const header = Buffer.from(
       JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
     ).toString('base64');
@@ -114,70 +139,111 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
 
     mockPrisma = {
       userSession: {
-        findMany: jest.fn(async ({ where }) => {
-          return mockSessions.filter((s) => {
-            if (where.userId && s.userId !== where.userId) return false;
-            if (
-              where.sessionId &&
-              where.sessionId.not &&
-              s.sessionId === where.sessionId.not
-            )
-              return false;
-            if (where.revokedAt === null && s.revokedAt !== null) return false;
-            return true;
-          });
-        }),
-        findFirst: jest.fn(async ({ where }) => {
-          return (
-            mockSessions.find((s) => {
-              if (where.id && s.id !== where.id) return false;
-              if (where.userId && s.userId !== where.userId) return false;
-              if (where.sessionId && s.sessionId !== where.sessionId)
-                return false;
-              return true;
-            }) || null
-          );
-        }),
-        findUnique: jest.fn(async ({ where }) => {
-          return (
-            mockSessions.find(
-              (s) => s.sessionId === where.sessionId || s.id === where.id,
-            ) || null
-          );
-        }),
-        update: jest.fn(async ({ where, data }) => {
-          const session = mockSessions.find(
-            (s) => s.id === where.id || s.sessionId === where.sessionId,
-          );
-          if (!session) throw new Error('Record not found');
-          Object.assign(session, data);
-          return session;
-        }),
-        updateMany: jest.fn(async ({ where, data }) => {
-          let count = 0;
-          for (const s of mockSessions) {
-            if (where.userId && s.userId !== where.userId) continue;
-            if (
-              where.sessionId &&
-              where.sessionId.not &&
-              s.sessionId === where.sessionId.not
-            )
-              continue;
-            if (where.revokedAt === null && s.revokedAt !== null) continue;
-            Object.assign(s, data);
-            count++;
-          }
-          return { count };
-        }),
-        create: jest.fn(async ({ data }) => {
-          const newSess = {
+        findMany: jest.fn(
+          ({
+            where,
+          }: {
+            where: {
+              userId?: string;
+              sessionId?: { not?: string };
+              revokedAt?: null;
+            };
+          }) => {
+            return Promise.resolve(
+              mockSessions.filter((s) => {
+                if (where.userId && s.userId !== where.userId) return false;
+                if (
+                  where.sessionId &&
+                  where.sessionId.not &&
+                  s.sessionId === where.sessionId.not
+                )
+                  return false;
+                if (where.revokedAt === null && s.revokedAt !== null)
+                  return false;
+                return true;
+              }),
+            );
+          },
+        ),
+        findFirst: jest.fn(
+          ({
+            where,
+          }: {
+            where: { id?: string; userId?: string; sessionId?: string };
+          }) => {
+            return Promise.resolve(
+              mockSessions.find((s) => {
+                if (where.id && s.id !== where.id) return false;
+                if (where.userId && s.userId !== where.userId) return false;
+                if (where.sessionId && s.sessionId !== where.sessionId)
+                  return false;
+                return true;
+              }) || null,
+            );
+          },
+        ),
+        findUnique: jest.fn(
+          ({ where }: { where: { sessionId?: string; id?: string } }) => {
+            return Promise.resolve(
+              mockSessions.find(
+                (s) => s.sessionId === where.sessionId || s.id === where.id,
+              ) || null,
+            );
+          },
+        ),
+        update: jest.fn(
+          ({
+            where,
+            data,
+          }: {
+            where: { id?: string; sessionId?: string };
+            data: Partial<MockSessionRow>;
+          }) => {
+            const session = mockSessions.find(
+              (s) => s.id === where.id || s.sessionId === where.sessionId,
+            );
+            if (!session) return Promise.reject(new Error('Record not found'));
+            Object.assign(session, data);
+            return Promise.resolve(session);
+          },
+        ),
+        updateMany: jest.fn(
+          ({
+            where,
+            data,
+          }: {
+            where: {
+              userId?: string;
+              sessionId?: { not?: string };
+              revokedAt?: null;
+            };
+            data: Partial<MockSessionRow>;
+          }) => {
+            let count = 0;
+            for (const s of mockSessions) {
+              if (where.userId && s.userId !== where.userId) continue;
+              if (
+                where.sessionId &&
+                where.sessionId.not &&
+                s.sessionId === where.sessionId.not
+              )
+                continue;
+              if (where.revokedAt === null && s.revokedAt !== null) continue;
+              Object.assign(s, data);
+              count++;
+            }
+            return Promise.resolve({ count });
+          },
+        ),
+        create: jest.fn(({ data }: { data: Omit<MockSessionRow, 'id'> }) => {
+          const newSess: MockSessionRow = {
             id: `sess-${Date.now()}`,
             ...data,
             createdAt: new Date(),
             revokedAt: null,
           };
           mockSessions.push(newSess);
-          return newSess;
+          return Promise.resolve(newSess);
         }),
       },
       auditLog: {
@@ -193,26 +259,31 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
 
     const mockSupabaseClient = {
       auth: {
-        getClaims: jest.fn(async (token: string) => {
+        getClaims: jest.fn((token: string) => {
           try {
             const parts = token.split('.');
             if (parts.length >= 2) {
               const claims = JSON.parse(
                 Buffer.from(parts[1], 'base64').toString('utf-8'),
-              );
-              return { data: { claims }, error: null };
+              ) as Record<string, unknown>;
+              return Promise.resolve({ data: { claims }, error: null });
             }
-          } catch {}
-          return { data: null, error: new Error('Invalid token') };
+          } catch {
+            // Invalid token
+          }
+          return Promise.resolve({
+            data: null,
+            error: new Error('Invalid token'),
+          });
         }),
-        getUser: jest.fn(async (token: string) => {
+        getUser: jest.fn((token: string) => {
           try {
             const parts = token.split('.');
             if (parts.length >= 2) {
               const payload = JSON.parse(
                 Buffer.from(parts[1], 'base64').toString('utf-8'),
-              );
-              return {
+              ) as { sub?: string; email?: string };
+              return Promise.resolve({
                 data: {
                   user: {
                     id: payload.sub || 'usr-alice',
@@ -224,20 +295,29 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
                   },
                 },
                 error: null,
-              };
+              });
             }
-          } catch {}
-          return { data: null, error: new Error('Invalid token') };
+          } catch {
+            // Invalid token
+          }
+          return Promise.resolve({
+            data: null,
+            error: new Error('Invalid token'),
+          });
         }),
       },
     };
     setSupabaseClient(mockSupabaseClient);
 
-    sessionsService = new SessionsService(mockPrisma);
+    const prismaService = mockPrisma as unknown as PrismaService;
+    sessionsService = new SessionsService(prismaService);
     sessionsController = new SessionsController(sessionsService);
-    authService = new AuthService(mockPrisma, mockBrandingService);
+    authService = new AuthService(
+      prismaService,
+      mockBrandingService as unknown as AuthArgs[1],
+    );
     authController = new AuthController(authService, sessionsService);
-    supabaseAuthGuard = new SupabaseAuthGuard(mockPrisma);
+    supabaseAuthGuard = new SupabaseAuthGuard(prismaService);
 
     invalidateSessionCache();
     invalidateTokenUserCache();
@@ -255,8 +335,12 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
 
       // Verify no sensitive token material exists
       for (const sess of result) {
-        expect((sess as any).refreshTokenHash).toBeUndefined();
-        expect((sess as any).sessionId).toBeUndefined();
+        expect(
+          (sess as unknown as Record<string, unknown>).refreshTokenHash,
+        ).toBeUndefined();
+        expect(
+          (sess as unknown as Record<string, unknown>).sessionId,
+        ).toBeUndefined();
         expect(sess.browser).toBeDefined();
         expect(sess.operatingSystem).toBeDefined();
         expect(sess.deviceType).toBeDefined();
@@ -271,10 +355,16 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
 
     it('should return session list through controller with active counts', async () => {
       const mockReq = {
-        user: { id: 'usr-alice' },
+        user: {
+          id: 'usr-alice',
+          app_metadata: {},
+          user_metadata: {},
+          aud: 'authenticated',
+          created_at: '',
+        },
         sessionId: 'supabase-sess-alice-1',
         headers: { 'user-agent': 'Chrome' },
-      };
+      } as AuthenticatedRequest;
 
       const res = await sessionsController.getSessions(mockReq);
       expect(res.success).toBe(true);
@@ -304,7 +394,7 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
           data: expect.objectContaining({
             action: 'SESSION_REVOKED_REMOTE',
             userId: 'usr-alice',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -356,7 +446,7 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
           data: expect.objectContaining({
             action: 'ALL_OTHER_SESSIONS_REVOKED',
             userId: 'usr-alice',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -435,19 +525,25 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
             details: expect.objectContaining({
               remoteSessionsRevoked: 1,
               currentSessionPreserved: true,
-            }),
-          }),
+            }) as unknown,
+          }) as unknown,
         }),
       );
     });
 
     it('should trigger password change through controller and log audit event', async () => {
       const mockReq = {
-        user: { id: 'usr-alice' },
+        user: {
+          id: 'usr-alice',
+          app_metadata: {},
+          user_metadata: {},
+          aud: 'authenticated',
+          created_at: '',
+        },
         sessionId: 'supabase-sess-alice-1',
         headers: { 'user-agent': 'Chrome' },
         ip: '192.168.1.10',
-      };
+      } as AuthenticatedRequest;
 
       const res = await authController.changePassword(mockReq);
       expect(res.success).toBe(true);
@@ -482,18 +578,24 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
           data: expect.objectContaining({
             action: 'PASSWORD_RESET_COMPLETED',
             userId: 'usr-alice',
-          }),
+          }) as unknown,
         }),
       );
     });
 
     it('should trigger password-reset-completed endpoint in controller', async () => {
       const mockReq = {
-        user: { id: 'usr-alice' },
+        user: {
+          id: 'usr-alice',
+          app_metadata: {},
+          user_metadata: {},
+          aud: 'authenticated',
+          created_at: '',
+        },
         sessionId: 'recovery-session-new',
         headers: { 'user-agent': 'Safari' },
         ip: '192.168.1.50',
-      };
+      } as AuthenticatedRequest;
 
       const res = await authController.passwordResetCompleted(mockReq);
       expect(res.success).toBe(true);
@@ -556,7 +658,7 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
           data: expect.objectContaining({
             action: 'SESSION_EXPIRED_IDLE',
             userId: 'usr-alice',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -596,7 +698,7 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
           data: expect.objectContaining({
             action: 'SESSION_EXPIRED_ABSOLUTE',
             userId: 'usr-alice',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -702,7 +804,7 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
       expect(await supabaseAuthGuard.canActivate(context)).toBe(true);
 
       // 2. Perform logout
-      const req: any = {
+      const req = {
         user: {
           id: 'usr-alice',
           sub: 'usr-alice',
@@ -711,7 +813,7 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
         sessionId: 'supabase-sess-alice-logout-test',
         headers: { 'user-agent': 'Chrome' },
         ip: '127.0.0.1',
-      };
+      } as unknown as AuthenticatedRequest;
       const logoutResult = await authController.logout(req);
       expect(logoutResult.success).toBe(true);
       expect(logoutSess.revokedAt).not.toBeNull();

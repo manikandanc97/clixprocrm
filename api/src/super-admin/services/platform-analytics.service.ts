@@ -305,7 +305,7 @@ export class PlatformAnalyticsService {
       });
 
       // ── 7. SUBSCRIPTION MIX ──────────────────────────────────────────────────
-      let dbPlans: any[] = [];
+      let dbPlans: Awaited<ReturnType<typeof this.prisma.plan.findMany>> = [];
       try {
         dbPlans = await this.prisma.plan.findMany({
           where: { status: 'ACTIVE', isActive: true },

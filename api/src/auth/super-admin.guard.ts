@@ -8,6 +8,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { TenantContextService } from '../common/context/tenant-context.service';
+import { getErrorMessage } from '../common/types/error.types';
+import {
+  RequestWithContext,
+  getRequestIp,
+  getRequestUserAgent,
+} from '../common/types/request.types';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -20,7 +26,7 @@ export class SuperAdminGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<RequestWithContext>();
     const user = request.user;
     const route = request.url || request.originalUrl || 'unknown';
 
@@ -88,13 +94,13 @@ export class SuperAdminGuard implements CanActivate {
               currentAal,
               route,
             },
-            ipAddress: request.ip || request.headers?.['x-forwarded-for'],
-            userAgent: request.headers?.['user-agent'],
+            ipAddress: getRequestIp(request),
+            userAgent: getRequestUserAgent(request),
           },
         })
-        .catch((err) => {
+        .catch((err: unknown) => {
           this.logger.warn(
-            `Failed to record AAL2 denial audit log: ${err.message}`,
+            `Failed to record AAL2 denial audit log: ${getErrorMessage(err)}`,
           );
         });
 

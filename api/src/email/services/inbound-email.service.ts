@@ -4,6 +4,7 @@ import {
   EmailMessageStatus,
   EmailSyncStatus,
 } from '@prisma/client';
+import { getErrorMessage } from '../../common/types/error.types';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SyncInboxJobPayload } from '../../queue/interfaces/email-jobs';
@@ -166,12 +167,13 @@ export class InboundEmailService {
 
       try {
         await imapClient.connect();
-      } catch (connErr: any) {
+      } catch (connErr: unknown) {
+        const rawMsg = getErrorMessage(connErr);
         const errorMsg = this.sanitizeErrorMessage(
-          connErr?.message || 'IMAP connection failed',
+          rawMsg || 'IMAP connection failed',
         );
         const isAuthError = /auth|credential|login|denied|password/i.test(
-          connErr?.message || '',
+          rawMsg,
         );
         const newStatus = isAuthError
           ? EmailSyncStatus.AUTH_FAILED
@@ -237,11 +239,11 @@ export class InboundEmailService {
           // Advance cursor immediately after successful processing of this message
           lastProcessedUid = msg.uid;
           await this.advanceSyncCursor(tenantId, account.id, folder, msg.uid);
-        } catch (msgErr: any) {
+        } catch (msgErr: unknown) {
           // Failure on message msg.uid:
           // CRITICAL: Cursor is NOT advanced past this message!
           const sanitizedErr = this.sanitizeErrorMessage(
-            msgErr?.message || 'Message processing failed',
+            getErrorMessage(msgErr) || 'Message processing failed',
           );
           this.logger.error(
             `Failed to process message UID ${msg.uid} for account ${account.id}: ${sanitizedErr}`,
@@ -276,10 +278,14 @@ export class InboundEmailService {
       if (imapClient) {
         try {
           await imapClient.logout();
-        } catch {}
+        } catch {
+          /* ignore logout cleanup error */
+        }
         try {
           await imapClient.close();
-        } catch {}
+        } catch {
+          /* ignore close cleanup error */
+        }
       }
     }
   }
@@ -548,13 +554,16 @@ export class InboundEmailService {
     if (!cursor) return 0;
 
     try {
-      const parsed = JSON.parse(cursor);
-      if (parsed && typeof parsed.lastUid === 'number') {
-        if (
-          !parsed.folder ||
-          parsed.folder.toLowerCase() === targetFolder.toLowerCase()
-        ) {
-          return parsed.lastUid;
+      const parsed: unknown = JSON.parse(cursor);
+      if (parsed && typeof parsed === 'object') {
+        const cursorObj = parsed as { lastUid?: unknown; folder?: unknown };
+        if (typeof cursorObj.lastUid === 'number') {
+          if (
+            typeof cursorObj.folder !== 'string' ||
+            cursorObj.folder.toLowerCase() === targetFolder.toLowerCase()
+          ) {
+            return cursorObj.lastUid;
+          }
         }
       }
     } catch {
@@ -609,9 +618,9 @@ export class InboundEmailService {
           data,
         });
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Failed to update account sync state for ${accountId}: ${err?.message || err}`,
+        `Failed to update account sync state for ${accountId}: ${getErrorMessage(err)}`,
       );
     }
   }

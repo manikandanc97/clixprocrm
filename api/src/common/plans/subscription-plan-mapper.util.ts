@@ -1,13 +1,61 @@
+import { Plan } from '@prisma/client';
 import { PlanDefinition } from './plan-definitions.constant';
 import { WorkspaceUsageStats } from './subscription-entitlement.interface';
 
+export type DbPlanInput = Pick<
+  Plan,
+  | 'id'
+  | 'name'
+  | 'price'
+  | 'priceNum'
+  | 'annualPriceNum'
+  | 'currency'
+  | 'pricingMode'
+  | 'description'
+  | 'highlight'
+  | 'sortOrder'
+  | 'isActive'
+  | 'status'
+  | 'maxUsers'
+  | 'maxContacts'
+  | 'maxLeads'
+  | 'storageGb'
+  | 'maxApiRequests'
+  | 'dailyTokenLimit'
+  | 'aiEnabled'
+  | 'aiLevel'
+  | 'features'
+> & {
+  maxPipelines?: number | null;
+  maxTasks?: number | null;
+  maxCustomFields?: number | null;
+  maxDeals?: number | null;
+  maxAutomations?: number | null;
+};
+
+type AiLevel = PlanDefinition['aiConfig']['level'];
+
+const VALID_AI_LEVELS: ReadonlySet<string> = new Set<AiLevel>([
+  'Basic AI',
+  'Standard AI',
+  'Advanced AI',
+  'Premium AI',
+  'Full AI',
+]);
+
+function normalizeAiLevel(value: string | null | undefined): AiLevel {
+  if (value && VALID_AI_LEVELS.has(value)) {
+    return value as AiLevel;
+  }
+  return 'Standard AI';
+}
 /**
  * Maps a Prisma database plan record to the canonical PlanDefinition shape.
  * Pure data transformation — no database calls.
  */
-export function mapDbPlanToDefinition(dbPlan: any): PlanDefinition {
-  const parseLimit = (val?: number) =>
-    val === undefined || val >= 1000000 ? -1 : val;
+export function mapDbPlanToDefinition(dbPlan: DbPlanInput): PlanDefinition {
+  const parseLimit = (val?: number | null) =>
+    val === undefined || val === null || val >= 1000000 ? -1 : val;
 
   const currSymbol =
     dbPlan.currency === 'USD'
@@ -92,7 +140,7 @@ export function mapDbPlanToDefinition(dbPlan: any): PlanDefinition {
     featureDescriptions: rawFeatures,
     aiConfig: {
       enabled: dbPlan.aiEnabled !== false,
-      level: dbPlan.aiLevel || 'Standard AI',
+      level: normalizeAiLevel(dbPlan.aiLevel),
       dailyTokenLimit: Number(dbPlan.dailyTokenLimit || 50000),
     },
   };

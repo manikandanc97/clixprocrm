@@ -1,10 +1,11 @@
+import type { SuperAdminRequest } from '../common/types/request.types';
 import { PlatformSecurityOperationsController } from '../super-admin/controllers/platform-security-operations.controller';
 
 describe('P6 Platform Security Operations Controller Suite', () => {
   let controller: PlatformSecurityOperationsController;
-  let mockSecOpsService: any;
-  let mockAlertsService: any;
-  let mockEmergencyService: any;
+  let mockSecOpsService: Record<string, jest.Mock>;
+  let mockAlertsService: Record<string, jest.Mock>;
+  let mockEmergencyService: Record<string, jest.Mock>;
 
   beforeEach(() => {
     mockSecOpsService = {
@@ -79,10 +80,13 @@ describe('P6 Platform Security Operations Controller Suite', () => {
         .mockResolvedValue({ success: true, message: 'Password reset forced' }),
     };
 
+    type OpsArgs = ConstructorParameters<
+      typeof PlatformSecurityOperationsController
+    >;
     controller = new PlatformSecurityOperationsController(
-      mockSecOpsService,
-      mockAlertsService,
-      mockEmergencyService,
+      mockSecOpsService as unknown as OpsArgs[0],
+      mockAlertsService as unknown as OpsArgs[1],
+      mockEmergencyService as unknown as OpsArgs[2],
     );
   });
 
@@ -108,7 +112,9 @@ describe('P6 Platform Security Operations Controller Suite', () => {
     });
 
     it('triggers threat detection via POST /alerts/detect', async () => {
-      const res = await controller.runDetection({ user: { id: 'admin-1' } });
+      const res = await controller.runDetection({
+        user: { id: 'admin-1' },
+      } as unknown as SuperAdminRequest);
       expect(res.success).toBe(true);
       expect(mockAlertsService.runDetectionPass).toHaveBeenCalledWith(
         'admin-1',
@@ -119,7 +125,7 @@ describe('P6 Platform Security Operations Controller Suite', () => {
       const res = await controller.forcePasswordReset(
         'usr-1',
         { reason: 'Suspicious login' },
-        { user: { id: 'admin-1' } },
+        { user: { id: 'admin-1' } } as unknown as SuperAdminRequest,
       );
       expect(res.success).toBe(true);
       expect(mockEmergencyService.forcePasswordReset).toHaveBeenCalledWith(

@@ -1,9 +1,10 @@
+import type { SuperAdminRequest } from '../common/types/request.types';
 import { PlatformSecurityCenterController } from '../super-admin/controllers/platform-security-center.controller';
 
 describe('P4 Security Center Controller & Server Guard Suite', () => {
   let controller: PlatformSecurityCenterController;
-  let mockIncidentsService: any;
-  let mockEmergencyService: any;
+  let mockIncidentsService: Record<string, jest.Mock>;
+  let mockEmergencyService: Record<string, jest.Mock>;
 
   beforeEach(() => {
     mockIncidentsService = {
@@ -47,9 +48,12 @@ describe('P4 Security Center Controller & Server Guard Suite', () => {
       disablePlatformEmergency: jest.fn().mockResolvedValue({ success: true }),
     };
 
+    type CenterArgs = ConstructorParameters<
+      typeof PlatformSecurityCenterController
+    >;
     controller = new PlatformSecurityCenterController(
-      mockIncidentsService,
-      mockEmergencyService,
+      mockIncidentsService as unknown as CenterArgs[0],
+      mockEmergencyService as unknown as CenterArgs[1],
     );
   });
 
@@ -63,7 +67,9 @@ describe('P4 Security Center Controller & Server Guard Suite', () => {
 
   describe('2. Incident APIs', () => {
     it('creates security incident via controller', async () => {
-      const req = { user: { id: 'usr-admin-1' } };
+      const req = {
+        user: { id: 'usr-admin-1' },
+      } as unknown as SuperAdminRequest;
       const res = await controller.createIncident(
         {
           title: 'Brute force attack',
@@ -79,7 +85,9 @@ describe('P4 Security Center Controller & Server Guard Suite', () => {
 
   describe('3. Emergency Action APIs', () => {
     it('executes emergency user lock', async () => {
-      const req = { user: { id: 'usr-admin-1' } };
+      const req = {
+        user: { id: 'usr-admin-1' },
+      } as unknown as SuperAdminRequest;
       const res = await controller.emergencyLockUser(
         'usr-compromised',
         { reason: 'Compromised account reported', confirmation: 'LOCK USER' },
@@ -95,7 +103,9 @@ describe('P4 Security Center Controller & Server Guard Suite', () => {
     });
 
     it('generates break-glass code', async () => {
-      const req = { user: { id: 'usr-admin-1' } };
+      const req = {
+        user: { id: 'usr-admin-1' },
+      } as unknown as SuperAdminRequest;
       const res = await controller.generateBreakGlassCode(req);
       expect(res.success).toBe(true);
       expect(res.data.confirmationCode).toBe('EMERGENCY-12345678');

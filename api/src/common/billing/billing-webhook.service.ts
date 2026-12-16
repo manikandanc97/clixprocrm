@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BillingWebhookJobPayload } from '../../queue/interfaces/webhook-jobs';
 import {
@@ -95,7 +96,9 @@ export class BillingWebhookService {
       }
     }
 
-    const executeInContext = async (cb: (tx: any) => Promise<any>) => {
+    const executeInContext = async <T>(
+      cb: (tx: Prisma.TransactionClient) => Promise<T>,
+    ): Promise<T> => {
       if (
         typeof this.prisma.withTenantContext === 'function' &&
         tenantId &&

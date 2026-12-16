@@ -16,6 +16,12 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import {
+  assertTenantRequest,
+  getRequestIp,
+  getRequestUserAgent,
+  type TenantRequest,
+} from '../../common/types/request.types';
 import { parsePaginationParams } from '../../common/utils/pagination.util';
 import { RecordPaymentDto } from '../dto/enterprise-invoice.dto';
 import { PaymentsService } from '../services/payments.service';
@@ -25,17 +31,27 @@ import { PaymentsService } from '../services/payments.service';
 export class PaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
-  private buildUserContext(req: any): UserAuthContext {
+  private buildUserContext(req: TenantRequest): UserAuthContext {
     return {
-      userId: req.user?.id || req.user?.sub,
+      userId: req.user.id || req.user.sub || '',
       tenantId: req.tenantId,
       isSuperAdmin: !!req.isSuperAdmin,
       isOrgOwner: !!req.isOrgOwner,
       roleName: req.userRole?.name,
-      roles: req.userRole ? [req.userRole] : [],
+      roles: req.userRole
+        ? [
+            {
+              id: req.userRole.id ?? '',
+              name: req.userRole.name ?? '',
+              isSystem: req.userRole.isSystem ?? false,
+              isActive: req.userRole.isActive ?? true,
+              permissions: req.userRole.permissions,
+            },
+          ]
+        : [],
       branchId: req.branchId || null,
-      ipAddress: req.ip,
-      userAgent: req.headers?.['user-agent'],
+      ipAddress: getRequestIp(req),
+      userAgent: getRequestUserAgent(req),
     };
   }
 
@@ -43,12 +59,13 @@ export class PaymentsController {
   @Roles('ADMIN', 'MANAGER', 'SALES', 'EMPLOYEE')
   @RequirePermission('crm:invoices:view')
   async getPayments(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('invoiceId') invoiceId?: string,
     @Query('status') status?: string,
   ) {
+    assertTenantRequest(req);
     const { page: p, limit: l } = parsePaginationParams({ page, limit }, 20);
     const data = await this.paymentsService.getPayments(
       req.tenantId,
@@ -65,13 +82,14 @@ export class PaymentsController {
   @Roles('ADMIN', 'MANAGER', 'SALES')
   @RequirePermission('crm:invoices:edit', undefined, { skipRecordCheck: true })
   async recordPayment(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('invoiceId') invoiceId: string,
     @Body() body: RecordPaymentDto,
   ) {
+    assertTenantRequest(req);
     const result = await this.paymentsService.recordPayment(
       req.tenantId,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       invoiceId,
       body,
       this.buildUserContext(req),
@@ -82,11 +100,12 @@ export class PaymentsController {
   @Delete(':id')
   @Roles('ADMIN', 'MANAGER')
   @RequirePermission('crm:invoices:edit', undefined, { skipRecordCheck: true })
-  async deletePayment(@Req() req: any, @Param('id') id: string) {
+  async deletePayment(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const result = await this.paymentsService.deletePayment(
       req.tenantId,
       id,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       this.buildUserContext(req),
     );
     return { success: true, data: result };

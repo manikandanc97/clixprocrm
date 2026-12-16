@@ -1,6 +1,6 @@
 // Mock ESM packages before any imports
 jest.mock('ai', () => ({
-  tool: jest.fn((opts: any) => opts),
+  tool: jest.fn((opts: unknown) => opts),
   streamText: jest.fn(),
   generateText: jest.fn(),
 }));
@@ -8,7 +8,16 @@ jest.mock('@ai-sdk/google', () => ({
   createGoogleGenerativeAI: jest.fn(() => jest.fn()),
 }));
 jest.mock('zod', () => {
-  const schema: any = {
+  interface MockZodSchema {
+    optional: () => MockZodSchema;
+    describe: () => MockZodSchema;
+    object: () => MockZodSchema;
+    string: () => MockZodSchema;
+    number: () => MockZodSchema;
+    boolean: () => MockZodSchema;
+    enum: () => MockZodSchema;
+  }
+  const schema: MockZodSchema = {
     optional: () => schema,
     describe: () => schema,
     object: () => schema,
@@ -35,7 +44,7 @@ function createMockEncryption(): EncryptionService {
       encrypted: v ? `enc_${v}` : null,
       hash: v ? `hash_${v}` : null,
     })),
-  } as any;
+  } as unknown as EncryptionService;
 }
 
 describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite', () => {
@@ -47,11 +56,9 @@ describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite
     isSuperAdmin?: boolean;
     userId?: string;
   }>;
-  let mockDatabaseStore: Map<string, any[]>;
 
   beforeEach(() => {
     executedContexts = [];
-    mockDatabaseStore = new Map();
     enc = createMockEncryption();
     tenantContextService = new TenantContextService();
 
@@ -59,371 +66,604 @@ describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite
 
     jest
       .spyOn(prisma, '$transaction')
-      .mockImplementation(async (callback: any) => {
+      .mockImplementation((callback: (tx: unknown) => Promise<unknown>) => {
         let currentTenant = '';
         let isSuperAdmin = false;
         let currentUserId = '';
 
-        const mockTx: any = {
+        const mockTx = {
           $executeRaw: jest
             .fn()
             .mockImplementation(
-              (strings: TemplateStringsArray, ...values: any[]) => {
+              (
+                strings: TemplateStringsArray,
+                ...values: Array<string | boolean | undefined>
+              ) => {
                 const sql = strings.join('?');
                 if (values.length >= 2) {
-                  currentTenant = values[0];
+                  currentTenant =
+                    typeof values[0] === 'string' ? values[0] : '';
                   isSuperAdmin = values[1] === 'true' || values[1] === true;
                   if (values.length >= 3) {
-                    currentUserId = values[2];
+                    currentUserId =
+                      typeof values[2] === 'string' ? values[2] : '';
                   }
                 } else {
                   if (sql.includes("set_config('app.current_tenant_id'")) {
-                    currentTenant = values[0];
+                    currentTenant =
+                      typeof values[0] === 'string' ? values[0] : '';
                   }
                   if (sql.includes("set_config('app.is_super_admin'")) {
                     isSuperAdmin = values[0] === 'true' || values[0] === true;
                   }
                   if (sql.includes("set_config('app.current_user_id'")) {
-                    currentUserId = values[0];
+                    currentUserId =
+                      typeof values[0] === 'string' ? values[0] : '';
                   }
                 }
                 return Promise.resolve(1);
               },
             ),
-          $queryRaw: jest.fn().mockImplementation(async () => [{ current: 1 }]),
+          $queryRaw: jest
+            .fn()
+            .mockImplementation(() => Promise.resolve([{ current: 1 }])),
           lead: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return [];
-              return [
-                {
-                  id: 'lead-1',
-                  tenantId: currentTenant,
-                  name: enc.encrypt('Lead A'),
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return [];
+                  return [
+                    {
+                      id: 'lead-1',
+                      tenantId: currentTenant,
+                      name: enc.encrypt('Lead A'),
+                    },
+                  ];
                 },
-              ];
-            }),
-            findFirst: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return null;
-              return {
-                id: where?.id || 'lead-1',
-                tenantId: currentTenant,
-                name: enc.encrypt('Lead A'),
-              };
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'lead-new',
-              ...data,
-              tenantId: currentTenant || data.tenantId,
-            })),
-            update: jest.fn().mockImplementation(async ({ where, data }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              ) {
-                throw new Error('RLS Violation: Cross-tenant update blocked');
-              }
-              return { id: where.id, ...data, tenantId: currentTenant };
-            }),
-            delete: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              ) {
-                throw new Error('RLS Violation: Cross-tenant delete blocked');
-              }
-              return { id: where.id, tenantId: currentTenant };
-            }),
+              ),
+            findFirst: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return null;
+                  return {
+                    id: where?.id || 'lead-1',
+                    tenantId: currentTenant,
+                    name: enc.encrypt('Lead A'),
+                  };
+                },
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'lead-new',
+                  ...data,
+                  tenantId: currentTenant || data?.tenantId,
+                }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string; tenantId?: string };
+                  data?: Record<string, unknown>;
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  ) {
+                    return Promise.reject(
+                      new Error('RLS Violation: Cross-tenant update blocked'),
+                    );
+                  }
+                  return Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  });
+                },
+              ),
+            delete: jest
+              .fn()
+              .mockImplementation(
+                ({ where }: { where: { id?: string; tenantId?: string } }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  ) {
+                    return Promise.reject(
+                      new Error('RLS Violation: Cross-tenant delete blocked'),
+                    );
+                  }
+                  return Promise.resolve({
+                    id: where?.id,
+                    tenantId: currentTenant,
+                  });
+                },
+              ),
             count: jest.fn().mockResolvedValue(1),
           },
           customer: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return [];
-              return [
-                {
-                  id: 'cust-1',
-                  tenantId: currentTenant,
-                  name: enc.encrypt('Customer A'),
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return [];
+                  return [
+                    {
+                      id: 'cust-1',
+                      tenantId: currentTenant,
+                      name: enc.encrypt('Customer A'),
+                    },
+                  ];
                 },
-              ];
-            }),
-            findFirst: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return null;
-              return {
-                id: where?.id || 'cust-1',
-                tenantId: currentTenant,
-                name: enc.encrypt('Customer A'),
-              };
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'cust-new',
-              ...data,
-              tenantId: currentTenant || data.tenantId,
-            })),
+              ),
+            findFirst: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return null;
+                  return {
+                    id: where?.id || 'cust-1',
+                    tenantId: currentTenant,
+                    name: enc.encrypt('Customer A'),
+                  };
+                },
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'cust-new',
+                  ...data,
+                  tenantId: currentTenant || data?.tenantId,
+                }),
+              ),
           },
           company: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return [];
-              return [
-                { id: 'comp-1', tenantId: currentTenant, name: 'Acme Corp' },
-              ];
-            }),
-            findFirst: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return null;
-              return {
-                id: where?.id || 'comp-1',
-                tenantId: currentTenant,
-                name: 'Acme Corp',
-              };
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'comp-new',
-              ...data,
-              tenantId: currentTenant || data.tenantId,
-            })),
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return [];
+                  return [
+                    {
+                      id: 'comp-1',
+                      tenantId: currentTenant,
+                      name: 'Acme Corp',
+                    },
+                  ];
+                },
+              ),
+            findFirst: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return null;
+                  return {
+                    id: where?.id || 'comp-1',
+                    tenantId: currentTenant,
+                    name: 'Acme Corp',
+                  };
+                },
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'comp-new',
+                  ...data,
+                  tenantId: currentTenant || data?.tenantId,
+                }),
+              ),
           },
           deal: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return [];
-              return [
-                {
-                  id: 'deal-1',
-                  tenantId: currentTenant,
-                  title: 'Enterprise Deal',
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return [];
+                  return [
+                    {
+                      id: 'deal-1',
+                      tenantId: currentTenant,
+                      title: 'Enterprise Deal',
+                    },
+                  ];
                 },
-              ];
-            }),
-            findFirst: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return null;
-              return {
-                id: where?.id || 'deal-1',
-                tenantId: currentTenant,
-                title: 'Enterprise Deal',
-              };
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'deal-new',
-              ...data,
-              tenantId: currentTenant || data.tenantId,
-            })),
+              ),
+            findFirst: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return null;
+                  return {
+                    id: where?.id || 'deal-1',
+                    tenantId: currentTenant,
+                    title: 'Enterprise Deal',
+                  };
+                },
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'deal-new',
+                  ...data,
+                  tenantId: currentTenant || data?.tenantId,
+                }),
+              ),
           },
           task: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return [];
-              return [
-                { id: 'task-1', tenantId: currentTenant, title: 'Follow Up' },
-              ];
-            }),
-            findFirst: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return null;
-              return {
-                id: where?.id || 'task-1',
-                tenantId: currentTenant,
-                title: 'Follow Up',
-              };
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'task-new',
-              ...data,
-              tenantId: currentTenant || data.tenantId,
-            })),
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return [];
+                  return [
+                    {
+                      id: 'task-1',
+                      tenantId: currentTenant,
+                      title: 'Follow Up',
+                    },
+                  ];
+                },
+              ),
+            findFirst: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return null;
+                  return {
+                    id: where?.id || 'task-1',
+                    tenantId: currentTenant,
+                    title: 'Follow Up',
+                  };
+                },
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'task-new',
+                  ...data,
+                  tenantId: currentTenant || data?.tenantId,
+                }),
+              ),
           },
           meeting: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return [];
-              return [
-                {
-                  id: 'meeting-1',
-                  tenantId: currentTenant,
-                  title: 'Demo Meeting',
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return [];
+                  return [
+                    {
+                      id: 'meeting-1',
+                      tenantId: currentTenant,
+                      title: 'Demo Meeting',
+                    },
+                  ];
                 },
-              ];
-            }),
-            findFirst: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return null;
-              return {
-                id: where?.id || 'meeting-1',
-                tenantId: currentTenant,
-                title: 'Demo Meeting',
-              };
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'meeting-new',
-              ...data,
-              tenantId: currentTenant || data.tenantId,
-            })),
+              ),
+            findFirst: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return null;
+                  return {
+                    id: where?.id || 'meeting-1',
+                    tenantId: currentTenant,
+                    title: 'Demo Meeting',
+                  };
+                },
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'meeting-new',
+                  ...data,
+                  tenantId: currentTenant || data?.tenantId,
+                }),
+              ),
           },
           invoice: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return [];
-              return [
-                {
-                  id: 'inv-1',
-                  tenantId: currentTenant,
-                  invoiceNumber: 'INV-001',
-                  totalAmount: 5000,
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return [];
+                  return [
+                    {
+                      id: 'inv-1',
+                      tenantId: currentTenant,
+                      invoiceNumber: 'INV-001',
+                      totalAmount: 5000,
+                    },
+                  ];
                 },
-              ];
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'inv-new',
-              ...data,
-              tenantId: currentTenant || data.tenantId,
-            })),
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'inv-new',
+                  ...data,
+                  tenantId: currentTenant || data?.tenantId,
+                }),
+              ),
           },
           quotation: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (
-                !isSuperAdmin &&
-                where?.tenantId &&
-                where.tenantId !== currentTenant
-              )
-                return [];
-              return [
-                {
-                  id: 'quot-1',
-                  tenantId: currentTenant,
-                  quotationNumber: 'QT-001',
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    !isSuperAdmin &&
+                    where?.tenantId &&
+                    where.tenantId !== currentTenant
+                  )
+                    return [];
+                  return [
+                    {
+                      id: 'quot-1',
+                      tenantId: currentTenant,
+                      quotationNumber: 'QT-001',
+                    },
+                  ];
                 },
-              ];
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'quot-new',
-              ...data,
-              tenantId: currentTenant || data.tenantId,
-            })),
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'quot-new',
+                  ...data,
+                  tenantId: currentTenant || data?.tenantId,
+                }),
+              ),
           },
           user: {
-            findUnique: jest.fn().mockImplementation(async ({ where }) => {
-              return {
-                id: where.id || 'user-1',
-                email: 'test@example.com',
-                name: 'Test User',
-                isSuperAdmin,
-                memberships: [
-                  {
-                    tenantId: 'tenant-alpha',
-                    status: 'ACTIVE',
-                    role: {
-                      name: 'ADMIN',
-                      permissions: [{ action: 'manage', subject: 'all' }],
-                    },
-                    tenant: {
-                      id: 'tenant-alpha',
-                      name: 'Alpha Workspace',
-                      slug: 'alpha',
-                    },
-                  },
-                ],
-              };
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'user-new',
-              ...data,
-            })),
+            findUnique: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  return {
+                    id: where?.id || 'user-1',
+                    email: 'test@example.com',
+                    name: 'Test User',
+                    isSuperAdmin,
+                    memberships: [
+                      {
+                        tenantId: 'tenant-alpha',
+                        status: 'ACTIVE',
+                        role: {
+                          name: 'ADMIN',
+                          permissions: [{ action: 'manage', subject: 'all' }],
+                        },
+                        tenant: {
+                          id: 'tenant-alpha',
+                          name: 'Alpha Workspace',
+                          slug: 'alpha',
+                        },
+                      },
+                    ],
+                  };
+                },
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'user-new',
+                  ...data,
+                }),
+              ),
           },
           tenant: {
-            findUnique: jest.fn().mockImplementation(async ({ where }) => ({
-              id: where.id || 'tenant-alpha',
-              name: 'Alpha Workspace',
-              slug: 'alpha',
-              currency: 'INR',
-            })),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'tenant-new',
-              ...data,
-            })),
-            delete: jest.fn().mockImplementation(async ({ where }) => ({
-              id: where.id,
-            })),
+            findUnique: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => ({
+                  id: where?.id || 'tenant-alpha',
+                  name: 'Alpha Workspace',
+                  slug: 'alpha',
+                  currency: 'INR',
+                }),
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'tenant-new',
+                  ...data,
+                }),
+              ),
+            delete: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => ({
+                  id: where?.id,
+                }),
+              ),
             count: jest.fn().mockResolvedValue(5),
             groupBy: jest.fn().mockResolvedValue([]),
           },
           tenantUser: {
-            findMany: jest.fn().mockImplementation(async ({ where }) => {
-              if (currentUserId && (!where || where.userId === currentUserId)) {
-                return [
-                  {
-                    id: 'tu-1',
-                    userId: currentUserId,
-                    tenantId: 'tenant-alpha',
-                    status: 'ACTIVE',
-                    role: { id: 'role-1', name: 'ADMIN' },
-                  },
-                ];
-              }
-              return [];
-            }),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'tu-new',
-              ...data,
-            })),
+            findMany: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                }: {
+                  where?: { id?: string; tenantId?: string; userId?: string };
+                }) => {
+                  if (
+                    currentUserId &&
+                    (!where || where.userId === currentUserId)
+                  ) {
+                    return [
+                      {
+                        id: 'tu-1',
+                        userId: currentUserId,
+                        tenantId: 'tenant-alpha',
+                        status: 'ACTIVE',
+                        role: { id: 'role-1', name: 'ADMIN' },
+                      },
+                    ];
+                  }
+                  return [];
+                },
+              ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'tu-new',
+                  ...data,
+                }),
+              ),
             count: jest.fn().mockResolvedValue(1),
           },
           role: {
@@ -432,10 +672,14 @@ describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite
               .mockResolvedValue([
                 { id: 'role-1', name: 'ADMIN', permissions: [] },
               ]),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'role-new',
-              ...data,
-            })),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'role-new',
+                  ...data,
+                }),
+              ),
           },
           rolePermission: {
             createMany: jest.fn().mockResolvedValue({ count: 5 }),
@@ -443,16 +687,20 @@ describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite
           notification: {
             findMany: jest
               .fn()
-              .mockImplementation(async () => [
+              .mockImplementation(() => [
                 { id: 'notif-1', tenantId: currentTenant, title: 'Alert' },
               ]),
-            create: jest.fn().mockImplementation(async ({ data }) => ({
-              id: 'notif-new',
-              ...data,
-            })),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) => ({
+                  id: 'notif-new',
+                  ...data,
+                }),
+              ),
           },
           tenantAiConfig: {
-            findUnique: jest.fn().mockImplementation(async () => ({
+            findUnique: jest.fn().mockImplementation(() => ({
               tenantId: currentTenant,
               apiKey: 'enc_byok_key',
             })),
@@ -460,14 +708,14 @@ describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite
           aiConversation: {
             findMany: jest
               .fn()
-              .mockImplementation(async () => [
+              .mockImplementation(() => [
                 { id: 'conv-1', tenantId: currentTenant, title: 'Chat' },
               ]),
           },
           document: {
             findMany: jest
               .fn()
-              .mockImplementation(async () => [
+              .mockImplementation(() => [
                 { id: 'doc-1', tenantId: currentTenant, title: 'Doc' },
               ]),
           },
@@ -616,7 +864,7 @@ describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite
       await expect(
         prisma.withTenantContext({ tenantId: tenantA }, async (tx) => {
           return tx.lead.update({
-            where: { id: 'lead-b', tenantId: tenantB } as any,
+            where: { id: 'lead-b', tenantId: tenantB },
             data: { name: 'Hacked' },
           });
         }),
@@ -625,7 +873,7 @@ describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite
       await expect(
         prisma.withTenantContext({ tenantId: tenantA }, async (tx) => {
           return tx.lead.delete({
-            where: { id: 'lead-b', tenantId: tenantB } as any,
+            where: { id: 'lead-b', tenantId: tenantB },
           });
         }),
       ).rejects.toThrow('RLS Violation: Cross-tenant delete blocked');
@@ -642,7 +890,7 @@ describe('FORCE ROW LEVEL SECURITY — Comprehensive Targeted Verification Suite
             where: { tenantId: tenantA },
           });
           const aiConfig = await tx.tenantAiConfig.findUnique({
-            where: { tenantId: tenantA } as any,
+            where: { tenantId: tenantA },
           });
           const convs = await tx.aiConversation.findMany({
             where: { tenantId: tenantA },

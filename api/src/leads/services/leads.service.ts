@@ -4,6 +4,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { DealStage, Prisma } from '@prisma/client';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { StorageService } from '../../common/services/storage.service';
@@ -29,8 +30,6 @@ import { LeadsQueryService } from './leads.query.service';
 
 /** Fields encrypted on Lead records. */
 const LEAD_ENCRYPTED_FIELDS = ['name', 'email', 'phone', 'company'] as const;
-/** Fields encrypted on Note records. */
-const NOTE_ENCRYPTED_FIELDS = ['message'] as const;
 
 @Injectable()
 export class LeadsService {
@@ -154,7 +153,9 @@ export class LeadsService {
           WON: 'WON',
           LOST: 'LOST',
         };
-        const dealStage = dealStageMap[data.stage || 'NEW'] || 'NEW';
+        const dealStage =
+          (dealStageMap[data.stage || 'NEW'] as DealStage | undefined) ||
+          DealStage.NEW;
         const dealDisplayName = (companyName || data.name || 'Deal').trim();
 
         await tx.deal.create({
@@ -165,7 +166,7 @@ export class LeadsService {
             customerId: null,
             leadId: lead.id,
             value: data.valueAmount || data.value || 0,
-            stage: dealStage as any,
+            stage: dealStage,
             ownerId: data.assignedToId || userId,
           },
         });
@@ -323,14 +324,15 @@ export class LeadsService {
         }
 
         // Build encrypted update payload
-        const updateData: any = {};
-        if (data.name) updateData.name = this.enc.encrypt(data.name);
+        const updateData: Prisma.LeadUncheckedUpdateInput = {};
+        if (data.name)
+          updateData.name = this.enc.encrypt(data.name) ?? undefined;
         if (finalCompanyName !== undefined)
-          updateData.company = this.enc.encrypt(finalCompanyName);
+          updateData.company = this.enc.encrypt(finalCompanyName) ?? undefined;
         if (finalCompanyId !== undefined) updateData.companyId = finalCompanyId;
         if (data.email) {
           const { encrypted, hash } = this.enc.encryptWithHash(data.email);
-          updateData.email = encrypted;
+          if (encrypted !== null) updateData.email = encrypted;
           updateData.emailHash = hash;
         }
         if (data.phone !== undefined)
@@ -366,7 +368,9 @@ export class LeadsService {
           if (data.stage === 'WON') {
             description +=
               '. Revenue: ' +
-              (data.actualRevenue || data.value || existingLead.value || 0) +
+              String(
+                data.actualRevenue || data.value || existingLead.value || 0,
+              ) +
               '. Reason: ' +
               (data.wonReason || 'Not specified') +
               '. ' +
@@ -703,7 +707,9 @@ export class LeadsService {
   // ─── Private Helpers ─────────────────────────────────────────────────────────
 
   /** Decrypts all PII fields on a lead object in-place and returns it. */
-  private decryptLead<T extends Record<string, any>>(lead: T): T {
-    return this.enc.decryptFields(lead, LEAD_ENCRYPTED_FIELDS as any);
+  private decryptLead<T extends Record<string, unknown>>(lead: T): T {
+    return this.enc.decryptFields(lead, [
+      ...LEAD_ENCRYPTED_FIELDS,
+    ] as (keyof T)[]);
   }
 }

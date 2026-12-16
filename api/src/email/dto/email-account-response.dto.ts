@@ -1,4 +1,5 @@
 import {
+  EmailAccount,
   EmailAuthType,
   EmailProviderType,
   EmailSyncStatus,
@@ -46,7 +47,9 @@ export interface EmailAccountResponseDto {
  * Maps an internal Prisma EmailAccount entity to a public, safe EmailAccountResponseDto.
  * Strictly guarantees that no ciphertexts, hashes, passwords, or tokens leak through the API.
  */
-export function toEmailAccountResponse(account: any): EmailAccountResponseDto {
+export function toEmailAccountResponse(
+  account: EmailAccount,
+): EmailAccountResponseDto {
   return {
     id: account.id,
     tenantId: account.tenantId,

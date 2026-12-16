@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { getErrorMessage } from '../types/error.types';
 import {
   CreateOrderParams,
   IPaymentGatewayAdapter,
@@ -10,6 +11,45 @@ import {
   VerifySignatureParams,
   WebhookVerificationParams,
 } from './payment-gateway.interface';
+
+interface RazorpayOrderResponse {
+  id: string;
+  amount: number;
+  currency: string;
+  [key: string]: unknown;
+}
+
+interface RazorpayErrorResponse {
+  error?: {
+    description?: string;
+  };
+}
+
+interface RazorpayWebhookEntity {
+  id?: string;
+  order_id?: string;
+  amount?: number;
+  currency?: string;
+  notes?: Record<string, string | undefined>;
+}
+
+interface RazorpayWebhookBody {
+  id?: string;
+  event?: string;
+  created_at?: number;
+  payload?: {
+    payment?: { entity?: RazorpayWebhookEntity };
+    order?: { entity?: RazorpayWebhookEntity };
+  };
+  [key: string]: unknown;
+}
+
+interface RazorpayRefundResponse {
+  id: string;
+  amount: number;
+  currency: string;
+  [key: string]: unknown;
+}
 
 @Injectable()
 export class RazorpayAdapter implements IPaymentGatewayAdapter {
@@ -63,7 +103,7 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
         });
 
         if (response.ok) {
-          const data = await response.json();
+          const data = (await response.json()) as RazorpayOrderResponse;
           this.logger.log(
             `[RAZORPAY ORDER CREATED] Order ID: ${data.id} | Amount: ${data.amount} ${data.currency}`,
           );
@@ -76,7 +116,9 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
             metadata: data,
           };
         } else {
-          const errData = await response.json().catch(() => ({}));
+          const errData = (await response
+            .json()
+            .catch(() => ({}))) as RazorpayErrorResponse;
           const errMsg =
             errData?.error?.description ||
             `Razorpay order creation failed with HTTP status ${response.status}`;
@@ -85,8 +127,10 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
           );
           throw new Error(errMsg);
         }
-      } catch (apiErr: any) {
-        this.logger.error(`[RAZORPAY NETWORK / API ERROR]: ${apiErr.message}`);
+      } catch (apiErr: unknown) {
+        this.logger.error(
+          `[RAZORPAY NETWORK / API ERROR]: ${getErrorMessage(apiErr)}`,
+        );
         throw apiErr;
       }
     }
@@ -143,9 +187,9 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
       }
 
       return crypto.timingSafeEqual(expectedBuffer, receivedBuffer);
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `Razorpay signature verification error: ${err.message}`,
+        `Razorpay signature verification error: ${getErrorMessage(err)}`,
       );
       return false;
     }
@@ -154,7 +198,7 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
   /**
    * Verifies and normalizes incoming Razorpay webhook payload.
    */
-  async verifyAndParseWebhook(
+  verifyAndParseWebhook(
     params: WebhookVerificationParams,
   ): Promise<NormalizedWebhookEvent | null> {
     const secret =
@@ -166,7 +210,7 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
     if (secret) {
       if (!params.signature) {
         this.logger.warn('[RAZORPAY WEBHOOK] Missing signature header');
-        return null;
+        return Promise.resolve(null);
       }
 
       try {
@@ -187,21 +231,22 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
           !crypto.timingSafeEqual(expectedBuffer, receivedBuffer)
         ) {
           this.logger.warn('[RAZORPAY WEBHOOK] Signature verification failed');
-          return null;
+          return Promise.resolve(null);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.logger.error(
-          `Razorpay webhook signature verification failure: ${err.message}`,
+          `Razorpay webhook signature verification failure: ${getErrorMessage(err)}`,
         );
-        return null;
+        return Promise.resolve(null);
       }
     }
 
     try {
-      const body =
+      const body = (
         typeof params.rawBody === 'string'
           ? JSON.parse(params.rawBody)
-          : JSON.parse(params.rawBody.toString('utf8'));
+          : JSON.parse(params.rawBody.toString('utf8'))
+      ) as RazorpayWebhookBody;
       const eventType = body.event || 'unknown';
       const eventId = body.id || `evt_${crypto.randomBytes(8).toString('hex')}`;
       const payload = body.payload || {};
@@ -227,13 +272,17 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
         status = 'REFUNDED';
       }
 
-      return {
+      const rawCycle = notes.billingCycle;
+      const billingCycle: 'monthly' | 'annual' =
+        rawCycle === 'annual' ? 'annual' : 'monthly';
+
+      return Promise.resolve({
         provider: 'RAZORPAY',
         eventId,
         eventType,
         tenantId: notes.tenantId,
         planId: notes.planId,
-        billingCycle: notes.billingCycle || 'monthly',
+        billingCycle,
         seats: notes.seats ? parseInt(notes.seats, 10) : undefined,
         orderId: paymentEntity?.order_id || orderEntity?.id,
         paymentId: paymentEntity?.id,
@@ -244,12 +293,12 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
         eventTimestamp: body.created_at
           ? new Date(body.created_at * 1000)
           : new Date(),
-      };
-    } catch (parseErr: any) {
+      });
+    } catch (parseErr: unknown) {
       this.logger.error(
-        `Failed to parse Razorpay webhook payload: ${parseErr.message}`,
+        `Failed to parse Razorpay webhook payload: ${getErrorMessage(parseErr)}`,
       );
-      return null;
+      return Promise.resolve(null);
     }
   }
 
@@ -279,7 +328,7 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
         );
 
         if (response.ok) {
-          const data = await response.json();
+          const data = (await response.json()) as RazorpayRefundResponse;
           return {
             refundId: data.id,
             paymentId: params.paymentId,
@@ -289,8 +338,10 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
             rawResponse: data,
           };
         }
-      } catch (err: any) {
-        this.logger.warn(`Razorpay refund API call failed: ${err.message}`);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Razorpay refund API call failed: ${getErrorMessage(err)}`,
+        );
       }
     }
 

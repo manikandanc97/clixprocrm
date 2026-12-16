@@ -79,17 +79,27 @@ function createHarness(
     },
     timelineEvent: { create: jest.fn().mockResolvedValue({}) },
   };
-  const prisma = {
+  const prismaMock = {
     withTenantContext: jest
       .fn()
-      .mockImplementation((_context, callback) => callback(tx)),
+      .mockImplementation(
+        (_context: unknown, callback: (t: typeof tx) => unknown) =>
+          callback(tx),
+      ),
     createSealedAuditLog: jest.fn().mockResolvedValue({}),
-  } as unknown as PrismaService;
+  };
+  const prisma = prismaMock as unknown as PrismaService;
   const email = {
     sendPaymentReceiptEmail: jest.fn().mockResolvedValue({}),
   } as unknown as InvoiceEmailService;
 
-  return { service: new PaymentsService(prisma, email), prisma, email, tx };
+  return {
+    service: new PaymentsService(prisma, email),
+    prismaMock,
+    prisma,
+    email,
+    tx,
+  };
 }
 
 describe('PaymentsService financial integrity (mocked transaction tests)', () => {
@@ -101,7 +111,7 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
   };
 
   it('records a full payment with exact Decimal values and a sealed audit', async () => {
-    const { service, prisma, tx } = createHarness();
+    const { service, prismaMock, tx } = createHarness();
 
     const result = await service.recordPayment(
       'tenant-1',
@@ -111,15 +121,17 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
     );
 
     expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
-    expect(tx.payment.create.mock.calls[0][0].data.amount.toFixed(2)).toBe(
-      '100.00',
-    );
-    expect(tx.invoice.update.mock.calls[0][0].data.paidAmount.toFixed(2)).toBe(
-      '100.00',
-    );
-    expect(
-      tx.invoice.update.mock.calls[0][0].data.balanceAmount.toFixed(2),
-    ).toBe('0.00');
+    const createdPaymentArg = (
+      tx.payment.create.mock.calls[0] as unknown[]
+    )[0] as { data: { amount: Prisma.Decimal } };
+    const updatedInvoiceArg = (
+      tx.invoice.update.mock.calls[0] as unknown[]
+    )[0] as {
+      data: { paidAmount: Prisma.Decimal; balanceAmount: Prisma.Decimal };
+    };
+    expect(createdPaymentArg.data.amount.toFixed(2)).toBe('100.00');
+    expect(updatedInvoiceArg.data.paidAmount.toFixed(2)).toBe('100.00');
+    expect(updatedInvoiceArg.data.balanceAmount.toFixed(2)).toBe('0.00');
     expect(result.invoice).toEqual(
       expect.objectContaining({
         paidAmount: 100,
@@ -127,7 +139,7 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
         status: 'PAID',
       }),
     );
-    expect(prisma.createSealedAuditLog).toHaveBeenCalledWith(
+    expect(prismaMock.createSealedAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'PAYMENT_RECORDED',
         tenantId: 'tenant-1',
@@ -153,12 +165,15 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
       },
     );
 
-    expect(tx.invoice.update.mock.calls[0][0].data.paidAmount.toFixed(2)).toBe(
-      '0.30',
+    const updatedInvoiceArg = (
+      tx.invoice.update.mock.calls[0] as unknown[]
+    )[0] as {
+      data: { paidAmount: Prisma.Decimal; balanceAmount: Prisma.Decimal };
+    };
+    expect(updatedInvoiceArg.data.paidAmount.toFixed(2)).toBe('0.30');
+    expect(updatedInvoiceArg.data.balanceAmount.toFixed(2)).toBe(
+      '9999999999.69',
     );
-    expect(
-      tx.invoice.update.mock.calls[0][0].data.balanceAmount.toFixed(2),
-    ).toBe('9999999999.69');
     expect(result.invoice.paidAmount).toBe(0.3);
   });
 
@@ -185,14 +200,19 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
   });
 
   it('does not dispatch receipt email until the transaction has completed', async () => {
-    const { service, prisma, email } = createHarness();
+    const { service, prismaMock, email } = createHarness();
     const order: string[] = [];
-    (prisma.withTenantContext as jest.Mock).mockImplementation(
-      async (_context, callback) => {
-        const result = await callback(createHarness().tx as unknown);
-        order.push('commit');
-        return result;
-      },
+    prismaMock.withTenantContext.mockImplementation(
+      (
+        _context: unknown,
+        callback: (
+          t: ReturnType<typeof createHarness>['tx'],
+        ) => Promise<unknown>,
+      ) =>
+        callback(createHarness().tx).then((result) => {
+          order.push('commit');
+          return result;
+        }),
     );
     (email.sendPaymentReceiptEmail as jest.Mock).mockImplementation(() => {
       order.push('email');
@@ -208,8 +228,8 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
   });
 
   it('retries retryable transaction conflicts up to the bounded limit', async () => {
-    const { service, prisma } = createHarness();
-    (prisma.withTenantContext as jest.Mock)
+    const { service, prismaMock } = createHarness();
+    prismaMock.withTenantContext
       .mockRejectedValueOnce({ code: 'P2034' })
       .mockRejectedValueOnce({ code: 'P2034' })
       .mockRejectedValueOnce({ code: 'P2034' });
@@ -217,11 +237,11 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
     await expect(
       service.recordPayment('tenant-1', 'user-1', 'invoice-1', baseDto),
     ).rejects.toEqual({ code: 'P2034' });
-    expect(prisma.withTenantContext).toHaveBeenCalledTimes(3);
+    expect(prismaMock.withTenantContext).toHaveBeenCalledTimes(3);
   });
 
   it('propagates a failed invoice update and never writes the audit record', async () => {
-    const { service, prisma, tx } = createHarness({
+    const { service, prismaMock, tx } = createHarness({
       createdPayment: payment('25.00'),
     });
     tx.invoice.update.mockRejectedValue(new Error('invoice update failed'));
@@ -232,11 +252,11 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
         amount: 25,
       }),
     ).rejects.toThrow('invoice update failed');
-    expect(prisma.createSealedAuditLog).not.toHaveBeenCalled();
+    expect(prismaMock.createSealedAuditLog).not.toHaveBeenCalled();
   });
 
   it('locks the invoice and restores its balance when deleting a payment', async () => {
-    const { service, prisma, tx } = createHarness();
+    const { service, prismaMock, tx } = createHarness();
     tx.payment.findFirst
       .mockResolvedValueOnce({ invoiceId: 'invoice-1' })
       .mockResolvedValueOnce({
@@ -254,13 +274,14 @@ describe('PaymentsService financial integrity (mocked transaction tests)', () =>
     );
 
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
-    expect(
-      tx.invoice.update.mock.calls[0][0].data.balanceAmount.toFixed(2),
-    ).toBe('40.00');
+    const updatedInvoiceArg = (
+      tx.invoice.update.mock.calls[0] as unknown[]
+    )[0] as { data: { balanceAmount: Prisma.Decimal } };
+    expect(updatedInvoiceArg.data.balanceAmount.toFixed(2)).toBe('40.00');
     expect(result).toEqual(
       expect.objectContaining({ newBalance: 40, newStatus: 'PARTIALLY_PAID' }),
     );
-    expect(prisma.createSealedAuditLog).toHaveBeenCalledWith(
+    expect(prismaMock.createSealedAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'PAYMENT_DELETED' }),
       tx,
     );

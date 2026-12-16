@@ -5,7 +5,12 @@ import { PlatformSettingsService } from '../services/platform-settings.service';
 
 describe('PlatformSettingsService', () => {
   let service: PlatformSettingsService;
-  let prismaMock: any;
+  let prismaMock: {
+    $queryRaw: jest.Mock;
+    platformConfig: { findUnique: jest.Mock; upsert: jest.Mock };
+    plan: { findMany: jest.Mock; findUnique: jest.Mock };
+    createSealedAuditLog: jest.Mock;
+  };
 
   beforeEach(async () => {
     prismaMock = {
@@ -177,8 +182,8 @@ describe('PlatformSettingsService', () => {
               'requireEmailVerification',
               'allowWorkspaceSelfRegistration',
               'maintenanceMode',
-            ]),
-          }),
+            ]) as unknown,
+          }) as unknown,
         }),
       );
 

@@ -6,8 +6,20 @@ import { SubscriptionEntitlementService } from '../subscription-entitlement.serv
 
 describe('SubscriptionEntitlementService Enterprise Suite', () => {
   let service: SubscriptionEntitlementService;
-  let prismaMock: any;
-  let billingGatewayMock: any;
+  let prismaMock: {
+    tenant: { findUnique: jest.Mock; update: jest.Mock };
+    tenantUser: { count: jest.Mock };
+    customer: { count: jest.Mock };
+    lead: { count: jest.Mock };
+    deal: { count: jest.Mock };
+    task?: { count: jest.Mock };
+    attachment: { aggregate: jest.Mock };
+    user: { findUnique: jest.Mock };
+  };
+  let billingGatewayMock: {
+    createCheckoutOrder: jest.Mock;
+    verifyPaymentSignature: jest.Mock;
+  };
 
   beforeEach(async () => {
     prismaMock = {

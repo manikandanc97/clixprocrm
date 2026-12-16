@@ -51,10 +51,12 @@ export function sanitizeObjectXss<T>(obj: T): T {
   }
 
   if (Array.isArray(obj)) {
-    return obj.map((item) => sanitizeObjectXss(item)) as unknown as T;
+    return (obj as unknown[]).map((item) =>
+      sanitizeObjectXss(item),
+    ) as unknown as T;
   }
 
-  const result: any = {};
+  const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
     if (typeof value === 'string') {
       result[key] = sanitizeXss(value);
@@ -65,5 +67,5 @@ export function sanitizeObjectXss<T>(obj: T): T {
     }
   }
 
-  return result;
+  return result as T;
 }

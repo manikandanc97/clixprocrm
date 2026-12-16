@@ -1,4 +1,6 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { AuthenticatedUser } from '../../auth/supabase-guard-cache.util';
 import { invalidateCacheKey } from '../../common/utils/cache.util';
 import { invalidateDashboardCache } from '../../insights/services/dashboard.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -9,10 +11,38 @@ import { UpdateTaskDto } from '../dto/update-task.dto';
 export class TasksService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private extractRoleAccess(
+    user: AuthenticatedUser | { id?: string; sub?: string; role?: unknown },
+  ) {
+    const userId = user.id || user.sub || '';
+    const roleObj =
+      typeof user.role === 'object' && user.role !== null
+        ? (user.role as { name?: unknown; isSystem?: unknown })
+        : null;
+    const rawRole = roleObj
+      ? typeof roleObj.name === 'string'
+        ? roleObj.name
+        : ''
+      : typeof user.role === 'string'
+        ? user.role
+        : '';
+    const roleName = rawRole.toUpperCase().replace(/[\s_]+/g, '');
+    const isSuperAdminOrAdmin =
+      roleName === 'SUPERADMIN' ||
+      roleName === 'ADMIN' ||
+      roleName === 'OWNER' ||
+      Boolean(roleObj?.isSystem);
+    return {
+      userId,
+      isSuperAdminOrAdmin,
+      hasFullAccess: isSuperAdminOrAdmin || roleName === 'MANAGER',
+    };
+  }
+
   async createTask(tenantId: string, userId: string, data: CreateTaskDto) {
     const createdTask = await this.prisma.withTenantContext(
       { tenantId },
-      async (tx: any) => {
+      async (tx) => {
         if (data.assignedToId) {
           const isValidAssignee = await tx.tenantUser.findFirst({
             where: { userId: data.assignedToId, tenantId, status: 'ACTIVE' },
@@ -125,32 +155,20 @@ export class TasksService {
 
   async updateTask(
     tenantId: string,
-    user: any,
+    user: AuthenticatedUser | { id?: string; sub?: string; role?: unknown },
     id: string,
     data: UpdateTaskDto,
   ) {
-    const userId = user.id || user.sub;
-    const rawRole =
-      typeof user.role === 'object'
-        ? user.role?.name || ''
-        : String(user.role || '');
-    const roleName = rawRole.toUpperCase().replace(/[\s_]+/g, '');
-    const isSuperAdminOrAdmin =
-      roleName === 'SUPERADMIN' ||
-      roleName === 'ADMIN' ||
-      roleName === 'OWNER' ||
-      user.role?.isSystem;
-
-    // Evaluate if user has explicit update permission
-    const hasFullEditAccess = isSuperAdminOrAdmin || roleName === 'MANAGER';
+    const { userId, hasFullAccess: hasFullEditAccess } =
+      this.extractRoleAccess(user);
 
     const affectedUserIds: string[] = [userId];
-    let reassignNotifUserId: string | null = null;
-    let statusNotifUserId: string | null = null;
+    let reassignNotifUserId = null as string | null;
+    let statusNotifUserId = null as string | null;
 
     const updatedTask = await this.prisma.withTenantContext(
       { tenantId },
-      async (tx: any) => {
+      async (tx) => {
         const existing = await tx.task.findUnique({
           where: { id, tenantId },
         });
@@ -319,7 +337,7 @@ export class TasksService {
             module: 'TASKS',
             details: {
               taskId: id,
-              changes: data,
+              changes: { ...data },
               previousStatus: existing.status,
               newStatus: targetStatus,
             },
@@ -417,21 +435,13 @@ export class TasksService {
     return updatedTask;
   }
 
-  async deleteTask(tenantId: string, user: any, id: string) {
-    const userId = user.id || user.sub;
-    const rawRole =
-      typeof user.role === 'object'
-        ? user.role?.name || ''
-        : String(user.role || '');
-    const roleName = rawRole.toUpperCase().replace(/[\s_]+/g, '');
-    const isSuperAdminOrAdmin =
-      roleName === 'SUPERADMIN' ||
-      roleName === 'ADMIN' ||
-      roleName === 'OWNER' ||
-      user.role?.isSystem;
-
-    // Only Admin and Manager can delete tasks
-    const hasDeleteAccess = isSuperAdminOrAdmin || roleName === 'MANAGER';
+  async deleteTask(
+    tenantId: string,
+    user: AuthenticatedUser | { id?: string; sub?: string; role?: unknown },
+    id: string,
+  ) {
+    const { userId, hasFullAccess: hasDeleteAccess } =
+      this.extractRoleAccess(user);
 
     if (!hasDeleteAccess) {
       throw new HttpException(
@@ -447,7 +457,7 @@ export class TasksService {
 
     const deletedTask = await this.prisma.withTenantContext(
       { tenantId },
-      async (tx: any) => {
+      async (tx) => {
         const task = await tx.task.findUnique({
           where: { id, tenantId },
         });
@@ -498,13 +508,17 @@ export class TasksService {
 
   async addTimelineEvent(
     tenantId: string,
-    user: any,
+    user: AuthenticatedUser,
     id: string,
-    body: { action: string; description?: string; metadata?: any },
+    body: {
+      action: string;
+      description?: string;
+      metadata?: Record<string, unknown>;
+    },
   ) {
-    const userId = user.id || user.sub;
+    const userId = user.id || user.sub || '';
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const task = await tx.task.findUnique({
         where: { id, tenantId },
       });
@@ -520,7 +534,7 @@ export class TasksService {
           userId,
           action: body.action,
           description: body.description || '',
-          metadata: body.metadata || {},
+          metadata: (body.metadata || {}) as Prisma.InputJsonValue,
         },
       });
 
@@ -537,13 +551,13 @@ export class TasksService {
 
   async updateProgress(
     tenantId: string,
-    user: any,
+    user: AuthenticatedUser,
     id: string,
     progress: number,
   ) {
-    const userId = user.id || user.sub;
+    const userId = user.id || user.sub || '';
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const task = await tx.task.findUnique({
         where: { id, tenantId },
       });
@@ -572,10 +586,15 @@ export class TasksService {
     });
   }
 
-  async completeTask(tenantId: string, user: any, id: string, note?: string) {
-    const userId = user.id || user.sub;
+  async completeTask(
+    tenantId: string,
+    user: AuthenticatedUser,
+    id: string,
+    note?: string,
+  ) {
+    const userId = user.id || user.sub || '';
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const task = await tx.task.findUnique({
         where: { id, tenantId },
       });
@@ -616,10 +635,10 @@ export class TasksService {
     });
   }
 
-  async resolveBlocker(tenantId: string, user: any, id: string) {
-    const userId = user.id || user.sub;
+  async resolveBlocker(tenantId: string, user: AuthenticatedUser, id: string) {
+    const userId = user.id || user.sub || '';
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const task = await tx.task.findUnique({
         where: { id, tenantId },
       });

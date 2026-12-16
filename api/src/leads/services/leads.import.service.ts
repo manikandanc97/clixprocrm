@@ -2,8 +2,25 @@ import { Injectable, Optional } from '@nestjs/common';
 import { LeadPriority, LeadStage } from '@prisma/client';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { SubscriptionEntitlementService } from '../../common/plans/subscription-entitlement.service';
+import { getErrorMessage } from '../../common/types/error.types';
 import { invalidateDashboardCache } from '../../insights/services/dashboard.service';
 import { PrismaService } from '../../prisma/prisma.service';
+
+export interface LeadImportRow {
+  name?: string;
+  email?: string;
+  phone?: string;
+  company?: string;
+  stage?: string;
+  status?: string;
+  priority?: string;
+  value?: string | number;
+  valueAmount?: string | number;
+  assignedToId?: string;
+  [key: string]: unknown;
+}
+
+export type FailedImportRow = LeadImportRow & { ErrorReason: string };
 
 /**
  * @file leads/services/leads.import.service.ts
@@ -25,7 +42,7 @@ export class LeadsImportService {
   async bulkImportLeads(
     tenantId: string,
     userId: string,
-    leadsData: any[],
+    leadsData: LeadImportRow[],
     duplicateStrategy: 'skip' | 'update' | 'create',
   ) {
     if (!leadsData || leadsData.length === 0) {
@@ -44,7 +61,7 @@ export class LeadsImportService {
     let totalImported = 0;
     let totalSkipped = 0;
     let totalFailed = 0;
-    const allFailedRows: any[] = [];
+    const allFailedRows: FailedImportRow[] = [];
 
     const defaults = {
       stage: 'NEW' as LeadStage,
@@ -53,7 +70,7 @@ export class LeadsImportService {
 
     // Bounded chunk size to prevent long-running single transactions and database lock contention
     const BATCH_SIZE = 50;
-    const batches: any[][] = [];
+    const batches: LeadImportRow[][] = [];
     for (let i = 0; i < leadsData.length; i += BATCH_SIZE) {
       batches.push(leadsData.slice(i, i + BATCH_SIZE));
     }
@@ -213,11 +230,11 @@ export class LeadsImportService {
               });
               totalImported++;
             }
-          } catch (err: any) {
+          } catch (err: unknown) {
             totalFailed++;
             allFailedRows.push({
               ...row,
-              ErrorReason: err.message || 'Database error',
+              ErrorReason: getErrorMessage(err) || 'Database error',
             });
           }
         }

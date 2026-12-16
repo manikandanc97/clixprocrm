@@ -7,7 +7,7 @@ jest.mock('@ai-sdk/google', () => ({
 }));
 
 jest.mock('ai', () => ({
-  tool: (config: any) => config,
+  tool: <T>(config: T): T => config,
   streamText: jest.fn(),
   generateText: jest.fn(),
   convertToModelMessages: jest.fn(),
@@ -21,10 +21,60 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AiSecurityService, UserSecurityContext } from '../ai-security.service';
 import { AiService } from '../ai.service';
 
+interface TestToolResult {
+  error?: string;
+  totalDeals?: number;
+  pipelineValue?: number;
+  wonRevenue?: number;
+  wonDealsCount?: number;
+  success?: boolean;
+  [key: string]: unknown;
+}
+
+const callTool = async (
+  tools: Record<string, unknown>,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<TestToolResult> => {
+  const toolObj = tools[name] as {
+    execute: (a: Record<string, unknown>) => Promise<TestToolResult>;
+  };
+  return toolObj.execute(args);
+};
+
+const callToolList = async (
+  tools: Record<string, unknown>,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<Array<Record<string, unknown>>> => {
+  const toolObj = tools[name] as {
+    execute: (
+      a: Record<string, unknown>,
+    ) => Promise<Array<Record<string, unknown>>>;
+  };
+  return toolObj.execute(args);
+};
+
 describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => {
   let securityService: AiSecurityService;
   let aiService: AiService;
-  let prismaMock: any;
+  let prismaMock: {
+    tenantUser: { findFirst: jest.Mock; findMany: jest.Mock };
+    deal: { findMany: jest.Mock };
+    lead: { findMany: jest.Mock };
+    customer: { findMany: jest.Mock };
+    task: {
+      findMany: jest.Mock;
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    meeting: { findMany: jest.Mock };
+    quotation: { findMany: jest.Mock };
+    tenantAiConfig: { findUnique: jest.Mock };
+    auditLog: { create: jest.Mock };
+    withTenantContext: jest.Mock;
+  };
 
   beforeEach(async () => {
     prismaMock = {
@@ -60,19 +110,20 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
         create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
       },
       withTenantContext: jest.fn(
-        async (opts: any, cb: (tx: any) => Promise<any>) => cb(prismaMock),
+        (_opts: unknown, cb: (tx: typeof prismaMock) => unknown) =>
+          cb(prismaMock),
       ),
     };
 
     const encryptionMock = {
-      encrypt: jest.fn((v) => (v ? `enc_${v}` : null)),
-      decrypt: jest.fn((v) =>
+      encrypt: jest.fn((v: string | null) => (v ? `enc_${v}` : null)),
+      decrypt: jest.fn((v: unknown) =>
         v && typeof v === 'string' && v.startsWith('enc_')
           ? v.replace('enc_', '')
           : v,
       ),
-      decryptFields: jest.fn((obj, fields) => obj),
-      decryptMany: jest.fn((arr, fields) => arr),
+      decryptFields: jest.fn((obj: unknown) => obj),
+      decryptMany: jest.fn((arr: unknown) => arr),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -301,15 +352,15 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       };
 
       const tools = aiService.getAuthorizedTools(empNoDeals);
-      const result = await tools.getDealsSummary.execute({});
+      const result = await callTool(tools, 'getDealsSummary', {});
 
       expect(result.error).toBe('ACCESS_DENIED');
       expect(prismaMock.auditLog.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             action: 'AI_TOOL:getDealsSummary',
-            details: expect.objectContaining({ status: 'DENIED' }),
-          }),
+            details: expect.objectContaining({ status: 'DENIED' }) as unknown,
+          }) as unknown,
         }),
       );
     });
@@ -331,14 +382,14 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       ]);
 
       const tools = aiService.getAuthorizedTools(empWithDeals);
-      const result = await tools.getDealsSummary.execute({});
+      const result = await callTool(tools, 'getDealsSummary', {});
 
       expect(prismaMock.deal.findMany).toHaveBeenCalledWith({
         where: expect.objectContaining({
           tenantId: 'tenant-a',
           ownerId: 'emp-1',
-        }),
-        select: expect.any(Object),
+        }) as unknown,
+        select: expect.any(Object) as unknown,
       });
 
       expect(result.totalDeals).toBe(2);
@@ -359,7 +410,7 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       };
 
       const tools = aiService.getAuthorizedTools(empNoLeads);
-      const result = await tools.getLeads.execute({});
+      const result = await callTool(tools, 'getLeads', {});
       expect(result.error).toBe('ACCESS_DENIED');
     });
 
@@ -390,7 +441,7 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       ]);
 
       const tools = aiService.getAuthorizedTools(authorizedUser);
-      const result = await tools.getLeads.execute({});
+      const result = await callToolList(tools, 'getLeads', {});
 
       expect(result).toHaveLength(1);
       expect(result[0].name).toBe('Acme Corp Lead');
@@ -410,7 +461,7 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       };
 
       const tools = aiService.getAuthorizedTools(empContext);
-      const result = await tools.createTask.execute({
+      const result = await callTool(tools, 'createTask', {
         title: 'Unauthorized Task',
         assignedToId: 'other-user-outside-team',
       });
@@ -441,7 +492,7 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       });
 
       const tools = aiService.getAuthorizedTools(empContext);
-      const result = await tools.createTask.execute({
+      const result = await callTool(tools, 'createTask', {
         title: 'Follow up call',
       });
 
@@ -451,8 +502,8 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
           createdById: 'emp-1',
           assignedToId: 'emp-1',
           title: 'Follow up call',
-        }),
-        select: expect.any(Object),
+        }) as unknown,
+        select: expect.any(Object) as unknown,
       });
 
       expect(result.success).toBe(true);
@@ -472,7 +523,7 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       prismaMock.task.findFirst.mockResolvedValue(null); // Not visible
 
       const tools = aiService.getAuthorizedTools(empContext);
-      const result = await tools.updateTaskStatus.execute({
+      const result = await callTool(tools, 'updateTaskStatus', {
         taskId: 'private-task-of-boss',
         status: 'COMPLETED',
       });
@@ -493,7 +544,7 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       };
 
       const tools = aiService.getAuthorizedTools(empNoContacts);
-      const result = await tools.getCustomers.execute({});
+      const result = await callTool(tools, 'getCustomers', {});
       expect(result.error).toBe('ACCESS_DENIED');
     });
 
@@ -509,7 +560,7 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       };
 
       const tools = aiService.getAuthorizedTools(empNoCal);
-      const result = await tools.getMeetings.execute({});
+      const result = await callTool(tools, 'getMeetings', {});
       expect(result.error).toBe('ACCESS_DENIED');
     });
 
@@ -525,7 +576,7 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       };
 
       const tools = aiService.getAuthorizedTools(empNoQuotes);
-      const result = await tools.getQuotations.execute({});
+      const result = await callTool(tools, 'getQuotations', {});
       expect(result.error).toBe('ACCESS_DENIED');
     });
   });
@@ -547,23 +598,29 @@ describe('AI Chatbot Enterprise RBAC & Data Access Security Audit Suite', () => 
       prismaMock.customer.findMany.mockResolvedValue([]);
 
       const tools = aiService.getAuthorizedTools(tenantAUser);
-      await tools.getDealsSummary.execute({});
-      await tools.getLeads.execute({});
-      await tools.getCustomers.execute({});
+      await callTool(tools, 'getDealsSummary', {});
+      await callToolList(tools, 'getLeads', {});
+      await callToolList(tools, 'getCustomers', {});
 
       expect(prismaMock.deal.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ tenantId: 'tenant-a-uuid' }),
+          where: expect.objectContaining({
+            tenantId: 'tenant-a-uuid',
+          }) as unknown,
         }),
       );
       expect(prismaMock.lead.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ tenantId: 'tenant-a-uuid' }),
+          where: expect.objectContaining({
+            tenantId: 'tenant-a-uuid',
+          }) as unknown,
         }),
       );
       expect(prismaMock.customer.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ tenantId: 'tenant-a-uuid' }),
+          where: expect.objectContaining({
+            tenantId: 'tenant-a-uuid',
+          }) as unknown,
         }),
       );
     });

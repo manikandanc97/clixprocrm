@@ -1,16 +1,44 @@
+import type { PrismaService } from '../prisma/prisma.service';
 import { AuditLoggerService } from '../common/audit/audit-logger.service';
 import { EmergencySecurityService } from '../super-admin/services/emergency-security.service';
 
+interface MockUserRow {
+  id: string;
+  email: string;
+  securityStatus: string;
+  isSuperAdmin?: boolean;
+  [key: string]: unknown;
+}
+
+interface MockTenantRow {
+  id: string;
+  name: string;
+  securityStatus: string;
+  [key: string]: unknown;
+}
+
+interface MockSessionRow {
+  id: string;
+  userId: string;
+  isRevoked: boolean;
+}
+
+interface MockPlatformState {
+  id: string;
+  emergencyMode: boolean;
+  confirmationCode: string | null;
+  [key: string]: unknown;
+}
+
 describe('P4 Emergency Security Controls Suite', () => {
   let emergencyService: EmergencySecurityService;
-  let mockPrisma: any;
   let auditLogger: AuditLoggerService;
 
-  let storedUsers: any[] = [];
-  let storedTenants: any[] = [];
-  let storedSessions: any[] = [];
-  let storedLogs: any[] = [];
-  let platformState: any = {
+  let storedUsers: MockUserRow[] = [];
+  let storedTenants: MockTenantRow[] = [];
+  let storedSessions: MockSessionRow[] = [];
+  let storedLogs: Array<Record<string, unknown>> = [];
+  let platformState: MockPlatformState = {
     id: 'global',
     emergencyMode: false,
     confirmationCode: null,
@@ -44,94 +72,148 @@ describe('P4 Emergency Security Controls Suite', () => {
       confirmationCode: null,
     };
 
-    mockPrisma = {
+    const mockPrisma = {
       $executeRawUnsafe: jest.fn().mockResolvedValue(1),
-      $transaction: jest.fn().mockImplementation((cb) => cb(mockPrisma)),
+      $transaction: jest.fn(),
       auditLog: {
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
-        create: jest.fn().mockImplementation(({ data }) => {
-          storedLogs.push(data);
-          return Promise.resolve(data);
-        }),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: Record<string, unknown> }) => {
+            storedLogs.push(data);
+            return Promise.resolve(data);
+          }),
       },
       auditArchiveOutbox: {
         create: jest.fn().mockResolvedValue({}),
       },
       user: {
-        findUnique: jest.fn().mockImplementation(({ where }) => {
-          return Promise.resolve(
-            storedUsers.find((u) => u.id === where.id) || null,
-          );
-        }),
-        update: jest.fn().mockImplementation(({ where, data }) => {
-          const idx = storedUsers.findIndex((u) => u.id === where.id);
-          if (idx !== -1) {
-            storedUsers[idx] = { ...storedUsers[idx], ...data };
-            return Promise.resolve(storedUsers[idx]);
-          }
-          return Promise.resolve(null);
-        }),
+        findUnique: jest
+          .fn()
+          .mockImplementation(({ where }: { where: { id: string } }) => {
+            return Promise.resolve(
+              storedUsers.find((u) => u.id === where.id) || null,
+            );
+          }),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({
+              where,
+              data,
+            }: {
+              where: { id: string };
+              data: Partial<MockUserRow>;
+            }) => {
+              const idx = storedUsers.findIndex((u) => u.id === where.id);
+              if (idx !== -1) {
+                storedUsers[idx] = { ...storedUsers[idx], ...data };
+                return Promise.resolve(storedUsers[idx]);
+              }
+              return Promise.resolve(null);
+            },
+          ),
       },
       tenant: {
-        findUnique: jest.fn().mockImplementation(({ where }) => {
-          return Promise.resolve(
-            storedTenants.find((t) => t.id === where.id) || null,
-          );
-        }),
-        update: jest.fn().mockImplementation(({ where, data }) => {
-          const idx = storedTenants.findIndex((t) => t.id === where.id);
-          if (idx !== -1) {
-            storedTenants[idx] = { ...storedTenants[idx], ...data };
-            return Promise.resolve(storedTenants[idx]);
-          }
-          return Promise.resolve(null);
-        }),
+        findUnique: jest
+          .fn()
+          .mockImplementation(({ where }: { where: { id: string } }) => {
+            return Promise.resolve(
+              storedTenants.find((t) => t.id === where.id) || null,
+            );
+          }),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({
+              where,
+              data,
+            }: {
+              where: { id: string };
+              data: Partial<MockTenantRow>;
+            }) => {
+              const idx = storedTenants.findIndex((t) => t.id === where.id);
+              if (idx !== -1) {
+                storedTenants[idx] = { ...storedTenants[idx], ...data };
+                return Promise.resolve(storedTenants[idx]);
+              }
+              return Promise.resolve(null);
+            },
+          ),
       },
       tenantUser: {
-        findMany: jest.fn().mockImplementation(({ where }) => {
-          if (where.tenantId === 'tenant-1') {
-            return Promise.resolve([{ userId: 'usr-1' }]);
-          }
-          return Promise.resolve([]);
-        }),
+        findMany: jest
+          .fn()
+          .mockImplementation(({ where }: { where: { tenantId?: string } }) => {
+            if (where.tenantId === 'tenant-1') {
+              return Promise.resolve([{ userId: 'usr-1' }]);
+            }
+            return Promise.resolve([]);
+          }),
       },
       userSession: {
-        updateMany: jest.fn().mockImplementation(({ where, data }) => {
-          let count = 0;
-          storedSessions.forEach((s) => {
-            if (
-              s.userId === where.userId ||
-              (where.userId?.in && where.userId.in.includes(s.userId))
-            ) {
-              s.isRevoked = true;
-              count++;
-            }
-          });
-          return Promise.resolve({ count });
-        }),
+        updateMany: jest
+          .fn()
+          .mockImplementation(
+            ({ where }: { where: { userId?: string | { in?: string[] } } }) => {
+              let count = 0;
+              storedSessions.forEach((s) => {
+                if (
+                  s.userId === where.userId ||
+                  (typeof where.userId === 'object' &&
+                    where.userId?.in &&
+                    where.userId.in.includes(s.userId))
+                ) {
+                  s.isRevoked = true;
+                  count++;
+                }
+              });
+              return Promise.resolve({ count });
+            },
+          ),
       },
       platformSecurityState: {
         findUnique: jest
           .fn()
           .mockImplementation(() => Promise.resolve(platformState)),
-        create: jest.fn().mockImplementation(({ data }) => {
-          platformState = { ...data };
-          return Promise.resolve(platformState);
-        }),
-        upsert: jest.fn().mockImplementation(({ update, create }) => {
-          platformState = { ...platformState, ...(update || create) };
-          return Promise.resolve(platformState);
-        }),
-        update: jest.fn().mockImplementation(({ data }) => {
-          platformState = { ...platformState, ...data };
-          return Promise.resolve(platformState);
-        }),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: MockPlatformState }) => {
+            platformState = { ...data };
+            return Promise.resolve(platformState);
+          }),
+        upsert: jest
+          .fn()
+          .mockImplementation(
+            ({
+              update,
+              create,
+            }: {
+              update?: Partial<MockPlatformState>;
+              create?: Partial<MockPlatformState>;
+            }) => {
+              platformState = { ...platformState, ...(update || create) };
+              return Promise.resolve(platformState);
+            },
+          ),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({ data }: { data: Partial<MockPlatformState> }) => {
+              platformState = { ...platformState, ...data };
+              return Promise.resolve(platformState);
+            },
+          ),
       },
     };
+    mockPrisma.$transaction.mockImplementation(
+      (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+    );
 
-    auditLogger = new AuditLoggerService(mockPrisma);
-    emergencyService = new EmergencySecurityService(mockPrisma, auditLogger);
+    const prismaService = mockPrisma as unknown as PrismaService;
+    auditLogger = new AuditLoggerService(prismaService);
+    emergencyService = new EmergencySecurityService(prismaService, auditLogger);
   });
 
   describe('1. User Kill-Switch & Account Lock', () => {

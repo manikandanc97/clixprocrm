@@ -63,7 +63,7 @@ export class EmailHtmlSanitizerService {
     // 5. Clean CSS expressions and dangerous functions in style attributes
     cleaned = cleaned.replace(
       /\bstyle\s*=\s*(["'])(.*?)\1/gi,
-      (match, quote, styleContent) => {
+      (_match: string, quote: string, styleContent: string) => {
         const safeStyle = styleContent
           .replace(/expression\s*\([^)]*\)/gi, '')
           .replace(
@@ -77,28 +77,31 @@ export class EmailHtmlSanitizerService {
     );
 
     // 6. Ensure links open in a new tab securely (target="_blank" rel="noopener noreferrer")
-    cleaned = cleaned.replace(/<a\b([^>]*)>/gi, (match, attributes) => {
-      let attrs = attributes;
-      if (!/\btarget\s*=/i.test(attrs)) {
-        attrs += ' target="_blank"';
-      } else {
-        attrs = attrs.replace(
-          /\btarget\s*=\s*(["'])?[^"'\s>]+(\1)?/i,
-          'target="_blank"',
-        );
-      }
+    cleaned = cleaned.replace(
+      /<a\b([^>]*)>/gi,
+      (_match: string, attributes: string) => {
+        let attrs = attributes;
+        if (!/\btarget\s*=/i.test(attrs)) {
+          attrs += ' target="_blank"';
+        } else {
+          attrs = attrs.replace(
+            /\btarget\s*=\s*(["'])?[^"'\s>]+(\1)?/i,
+            'target="_blank"',
+          );
+        }
 
-      if (!/\brel\s*=/i.test(attrs)) {
-        attrs += ' rel="noopener noreferrer"';
-      } else {
-        attrs = attrs.replace(
-          /\brel\s*=\s*(["'])?[^"'\s>]+(\1)?/i,
-          'rel="noopener noreferrer"',
-        );
-      }
+        if (!/\brel\s*=/i.test(attrs)) {
+          attrs += ' rel="noopener noreferrer"';
+        } else {
+          attrs = attrs.replace(
+            /\brel\s*=\s*(["'])?[^"'\s>]+(\1)?/i,
+            'rel="noopener noreferrer"',
+          );
+        }
 
-      return `<a${attrs}>`;
-    });
+        return `<a${attrs}>`;
+      },
+    );
 
     // 7. Neutralize any lingering protocol injection tokens
     cleaned = cleaned.replace(

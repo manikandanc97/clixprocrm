@@ -1,4 +1,5 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
+import { FastifyReply, FastifyRequest } from 'fastify';
 import { RequestTenantContext } from './tenant-context.interface';
 import { TenantContextService } from './tenant-context.service';
 
@@ -6,7 +7,7 @@ import { TenantContextService } from './tenant-context.service';
 export class TenantContextMiddleware implements NestMiddleware {
   constructor(private readonly tenantContext: TenantContextService) {}
 
-  use(req: any, res: any, next: () => void) {
+  use(_req: FastifyRequest, _res: FastifyReply, next: () => void) {
     const initialContext: RequestTenantContext = {
       isSuperAdmin: false,
     };

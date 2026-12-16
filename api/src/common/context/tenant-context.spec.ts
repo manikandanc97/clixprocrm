@@ -12,26 +12,29 @@ import { TenantContextService } from './tenant-context.service';
 
 describe('TenantContext & Guard Security Specifications', () => {
   let tenantContextService: TenantContextService;
-  let prismaService: PrismaService;
   let tenantGuard: TenantGuard;
   let superAdminGuard: SuperAdminGuard;
 
-  const mockPrismaService: any = {
+  const mockPrismaService = {
     user: {
       findUnique: jest.fn(),
     },
     tenant: {
       findFirst: jest.fn(),
     },
-    withTenantContext: jest.fn(
-      async (opts: any, cb: (tx: any) => Promise<any>) => cb(mockPrismaService),
-    ),
+    withTenantContext: jest.fn(),
     $transaction: jest.fn(),
     $executeRaw: jest.fn(),
   };
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrismaService.withTenantContext.mockImplementation(
+      (
+        _opts: unknown,
+        cb: (tx: typeof mockPrismaService) => Promise<unknown>,
+      ) => cb(mockPrismaService),
+    );
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -44,27 +47,28 @@ describe('TenantContext & Guard Security Specifications', () => {
 
     tenantContextService =
       module.get<TenantContextService>(TenantContextService);
-    prismaService = module.get<PrismaService>(PrismaService);
     tenantGuard = module.get<TenantGuard>(TenantGuard);
     superAdminGuard = module.get<SuperAdminGuard>(SuperAdminGuard);
   });
 
   // Helper to create mock ExecutionContext
-  function createMockExecutionContext(req: any): ExecutionContext {
+  function createMockExecutionContext(
+    req: Record<string, unknown>,
+  ): ExecutionContext {
     return {
       switchToHttp: () => ({
         getRequest: () => req,
-        getResponse: () => ({}) as any,
-        getNext: () => ({}) as any,
+        getResponse: () => ({}),
+        getNext: () => ({}),
       }),
-      getType: () => 'http' as any,
-      getClass: () => ({}) as any,
-      getHandler: () => ({}) as any,
-      getArgs: () => [] as any,
-      getArgByIndex: () => ({}) as any,
-      switchToRpc: () => ({}) as any,
-      switchToWs: () => ({}) as any,
-    };
+      getType: () => 'http',
+      getClass: () => Object,
+      getHandler: () => () => undefined,
+      getArgs: () => [],
+      getArgByIndex: () => ({}),
+      switchToRpc: () => ({}) as ReturnType<ExecutionContext['switchToRpc']>,
+      switchToWs: () => ({}) as ReturnType<ExecutionContext['switchToWs']>,
+    } as unknown as ExecutionContext;
   }
 
   // ─── 1. Tenant A & Tenant B Request Context Isolation ───────────────────────────
@@ -77,11 +81,12 @@ describe('TenantContext & Guard Security Specifications', () => {
       userRole: { name: 'EMPLOYEE' },
     };
 
-    await tenantContextService.run(contextA, async () => {
+    await tenantContextService.run(contextA, () => {
       expect(tenantContextService.getTenantId()).toBe('tenant-aaa-111');
       expect(tenantContextService.getUserId()).toBe('user-aaa');
       expect(tenantContextService.isSuperAdmin()).toBe(false);
       expect(tenantContextService.getUserRole()).toEqual({ name: 'EMPLOYEE' });
+      return Promise.resolve();
     });
   });
 
@@ -93,11 +98,12 @@ describe('TenantContext & Guard Security Specifications', () => {
       userRole: { name: 'ADMIN' },
     };
 
-    await tenantContextService.run(contextB, async () => {
+    await tenantContextService.run(contextB, () => {
       expect(tenantContextService.getTenantId()).toBe('tenant-bbb-222');
       expect(tenantContextService.getUserId()).toBe('user-bbb');
       expect(tenantContextService.isSuperAdmin()).toBe(false);
       expect(tenantContextService.getUserRole()).toEqual({ name: 'ADMIN' });
+      return Promise.resolve();
     });
   });
 
@@ -173,9 +179,11 @@ describe('TenantContext & Guard Security Specifications', () => {
     };
 
     const failingOperation = () =>
-      tenantContextService.run(context, async () => {
+      tenantContextService.run(context, () => {
         expect(tenantContextService.getTenantId()).toBe('tenant-error-test');
-        throw new Error('Simulated database deadlock / constraint violation');
+        return Promise.reject(
+          new Error('Simulated database deadlock / constraint violation'),
+        );
       });
 
     await expect(failingOperation()).rejects.toThrow(
@@ -196,7 +204,7 @@ describe('TenantContext & Guard Security Specifications', () => {
       memberships: [],
     });
 
-    const req: any = {
+    const req: Record<string, unknown> = {
       user: {
         id: 'superadmin-uuid',
         email: 'admin@clixprocrm.com',
@@ -261,7 +269,7 @@ describe('TenantContext & Guard Security Specifications', () => {
     });
 
     // Attacker sends request with header x-tenant-id: tenant-victim-tampered
-    const req: any = {
+    const req: Record<string, unknown> = {
       user: { id: 'user-victim' },
       headers: {
         'x-tenant-id': 'tenant-victim-tampered',

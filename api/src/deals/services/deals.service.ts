@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DealStage, Prisma } from '@prisma/client';
+import { DealStage, LeadStage, Prisma } from '@prisma/client';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { invalidateDashboardCache } from '../../insights/services/dashboard.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -293,10 +293,12 @@ export class DealsService {
           affectedOwnerIds.push(cleanData.ownerId);
         }
 
-        const updateData: any = { ...cleanData };
-        if (cleanData.expectedCloseDate) {
-          updateData.expectedCloseDate = new Date(cleanData.expectedCloseDate);
-        }
+        const updateData: Prisma.DealUpdateInput = {
+          ...cleanData,
+          ...(cleanData.expectedCloseDate
+            ? { expectedCloseDate: new Date(cleanData.expectedCloseDate) }
+            : {}),
+        };
 
         const updated = await tx.deal.update({
           where: { id, tenantId },
@@ -315,18 +317,19 @@ export class DealsService {
           });
 
           if (oldDeal.leadId) {
-            let leadStage = null;
-            if (cleanData.stage === 'NEW') leadStage = 'NEW';
+            let leadStage: LeadStage | null = null;
+            if (cleanData.stage === 'NEW') leadStage = LeadStage.NEW;
             else if (cleanData.stage === 'PROPOSAL')
-              leadStage = 'PROPOSAL_SENT';
-            else if (cleanData.stage === 'NEGOTIATION') leadStage = 'CONTACTED';
-            else if (cleanData.stage === 'WON') leadStage = 'WON';
-            else if (cleanData.stage === 'LOST') leadStage = 'LOST';
+              leadStage = LeadStage.PROPOSAL_SENT;
+            else if (cleanData.stage === 'NEGOTIATION')
+              leadStage = LeadStage.CONTACTED;
+            else if (cleanData.stage === 'WON') leadStage = LeadStage.WON;
+            else if (cleanData.stage === 'LOST') leadStage = LeadStage.LOST;
 
             if (leadStage) {
               await tx.lead.update({
                 where: { id: oldDeal.leadId },
-                data: { stage: leadStage as any },
+                data: { stage: leadStage },
               });
             }
           }
@@ -337,7 +340,7 @@ export class DealsService {
             data: {
               tenantId,
               action: 'DEAL_WON',
-              description: `Deal marked as WON! Revenue: ${actualRevenue || updated.value}. Reason: ${wonReason || 'Not specified'}. ${notes ? `Notes: ${notes}` : ''}`,
+              description: `Deal marked as WON! Revenue: ${String(actualRevenue || updated.value)}. Reason: ${wonReason || 'Not specified'}. ${notes ? `Notes: ${notes}` : ''}`,
               userId,
               dealId: updated.id,
             },

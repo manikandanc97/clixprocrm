@@ -18,6 +18,10 @@ import { SupabaseAuthGuard } from '../auth/supabase.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../common/types/request.types';
+import {
   checkRateLimit,
   getClientIp,
   incrementRateLimit,
@@ -28,6 +32,10 @@ import { CreateDealDto } from './dto/create-deal.dto';
 import { UpdateDealDto } from './dto/update-deal.dto';
 import { DealsService } from './services/deals.service';
 
+type DealDeleteRequest = TenantRequest & {
+  res?: { setHeader?: (name: string, value: string) => void };
+};
+
 @Controller('crm/deals')
 @UseGuards(SupabaseAuthGuard, TenantGuard, RolesGuard)
 export class DealsController {
@@ -35,7 +43,11 @@ export class DealsController {
 
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async getDeals(@Req() req: any, @Query() query: PaginationQueryDto) {
+  async getDeals(
+    @Req() req: TenantRequest,
+    @Query() query: PaginationQueryDto,
+  ) {
+    assertTenantRequest(req);
     const data = await this.dealsService.getDeals(
       req.tenantId,
       query.page,
@@ -47,10 +59,11 @@ export class DealsController {
 
   @Post()
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async createDeal(@Req() req: any, @Body() body: CreateDealDto) {
+  async createDeal(@Req() req: TenantRequest, @Body() body: CreateDealDto) {
+    assertTenantRequest(req);
     const data = await this.dealsService.createDeal(
       req.tenantId,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       body,
     );
     return { success: true, data };
@@ -58,7 +71,8 @@ export class DealsController {
 
   @Get(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async getDealById(@Req() req: any, @Param('id') id: string) {
+  async getDealById(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const data = await this.dealsService.getDealById(req.tenantId, id);
     if (!data)
       throw new HttpException(
@@ -71,14 +85,15 @@ export class DealsController {
   @Put(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async updateDeal(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body() body: UpdateDealDto,
   ) {
+    assertTenantRequest(req);
     const data = await this.dealsService.updateDeal(
       req.tenantId,
       id,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       body,
     );
     return { success: true, data };
@@ -86,7 +101,8 @@ export class DealsController {
 
   @Delete(':id')
   @Roles('ADMIN', 'MANAGER')
-  async deleteDeal(@Req() req: any, @Param('id') id: string) {
+  async deleteDeal(@Req() req: DealDeleteRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `delete_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.DELETE);
@@ -94,7 +110,7 @@ export class DealsController {
       const retryAfterSeconds = Math.ceil(
         (rateLimit.resetTime - Date.now()) / 1000,
       );
-      req.res.setHeader('Retry-After', retryAfterSeconds.toString());
+      req.res?.setHeader?.('Retry-After', retryAfterSeconds.toString());
       throw new HttpException(
         {
           success: false,
@@ -114,7 +130,11 @@ export class DealsController {
 
   @Post('bulk')
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async bulkDeleteDeals(@Req() req: any, @Body() body: BulkDealDto) {
+  async bulkDeleteDeals(
+    @Req() req: DealDeleteRequest,
+    @Body() body: BulkDealDto,
+  ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `bulk_delete_deals_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.BULK_DELETE);
@@ -122,7 +142,7 @@ export class DealsController {
       const retryAfterSeconds = Math.ceil(
         (rateLimit.resetTime - Date.now()) / 1000,
       );
-      req.res.setHeader('Retry-After', retryAfterSeconds.toString());
+      req.res?.setHeader?.('Retry-After', retryAfterSeconds.toString());
       throw new HttpException(
         {
           success: false,

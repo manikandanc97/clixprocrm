@@ -6,6 +6,11 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import {
+  RequestWithContext,
+  getRequestIp,
+  getRequestUserAgent,
+} from '../common/types/request.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { REQUIRE_AAL_KEY } from './aal.decorator';
 
@@ -22,7 +27,7 @@ export class AalGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<RequestWithContext>();
     const user = request.user;
 
     if (!user || !user.id) {
@@ -34,7 +39,7 @@ export class AalGuard implements CanActivate {
 
     // Check organization-level MFA policy if tenant is present and user is an Admin
     if (!enforceAal2 && request.tenantId) {
-      const roleName = request.userRole?.name || user.roleName;
+      const roleName = request.userRole?.name;
       if (roleName === 'ADMIN' || roleName === 'SUPER_ADMIN') {
         const tenant = await this.prisma.tenant.findUnique({
           where: { id: request.tenantId },
@@ -59,8 +64,8 @@ export class AalGuard implements CanActivate {
               currentAal,
               route: request.url || request.originalUrl,
             },
-            ipAddress: request.ip || request.headers?.['x-forwarded-for'],
-            userAgent: request.headers?.['user-agent'],
+            ipAddress: getRequestIp(request),
+            userAgent: getRequestUserAgent(request),
           },
         });
       } catch {

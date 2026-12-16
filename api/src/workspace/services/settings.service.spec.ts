@@ -5,8 +5,11 @@ import { SettingsService } from './settings.service';
 
 describe('SettingsService - Tenant-Scoped AI Configuration & BYOK Encryption', () => {
   let service: SettingsService;
-  let prismaMock: any;
-  let encryptionMock: any;
+  let prismaMock: {
+    tenantAiConfig: { findUnique: jest.Mock; upsert: jest.Mock };
+    withTenantContext: jest.Mock;
+  };
+  let encryptionMock: { encrypt: jest.Mock; decrypt: jest.Mock };
 
   beforeEach(async () => {
     prismaMock = {
@@ -16,12 +19,17 @@ describe('SettingsService - Tenant-Scoped AI Configuration & BYOK Encryption', (
       },
       withTenantContext: jest
         .fn()
-        .mockImplementation((ctx, cb) => cb(prismaMock)),
+        .mockImplementation(
+          (_ctx: unknown, cb: (tx: typeof prismaMock) => unknown) =>
+            cb(prismaMock),
+        ),
     };
 
     encryptionMock = {
-      encrypt: jest.fn((val) => (val ? `aes256gcm_encrypted_${val}` : null)),
-      decrypt: jest.fn((val) =>
+      encrypt: jest.fn((val: string | null) =>
+        val ? `aes256gcm_encrypted_${val}` : null,
+      ),
+      decrypt: jest.fn((val: string | null) =>
         val && val.startsWith('aes256gcm_encrypted_')
           ? val.replace('aes256gcm_encrypted_', '')
           : val,
@@ -88,7 +96,7 @@ describe('SettingsService - Tenant-Scoped AI Configuration & BYOK Encryption', (
         where: { tenantId: 'tenant-abc' },
         update: expect.objectContaining({
           apiKey: 'aes256gcm_encrypted_AIzaSySecretApiKey12345',
-        }),
+        }) as unknown,
       }),
     );
   });
@@ -105,6 +113,6 @@ describe('SettingsService - Tenant-Scoped AI Configuration & BYOK Encryption', (
 
     expect(result.hasCustomApiKey).toBe(true);
     expect(result.apiKeyMasked).toBe('••••••••••••••••');
-    expect((result as any).apiKey).toBeUndefined();
+    expect('apiKey' in result).toBe(false);
   });
 });

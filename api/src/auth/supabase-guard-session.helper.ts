@@ -16,7 +16,6 @@ import {
   DbAuthUserSnapshot,
   PlatformStateSnapshot,
   markLocalSessionRevoked,
-  tokenUserCache,
 } from './supabase-guard-cache.util';
 import { GuardHttpRequest } from './supabase-guard-token.helper';
 
@@ -160,7 +159,8 @@ export async function dispatchNewDeviceAlerts(params: {
         }
       }
     } catch (notifErr: unknown) {
-      const msg = notifErr instanceof Error ? notifErr.message : String(notifErr);
+      const msg =
+        notifErr instanceof Error ? notifErr.message : String(notifErr);
       logger.warn(
         `Non-fatal error in new device in-app notification dispatch: ${msg}`,
       );
@@ -184,7 +184,8 @@ export async function dispatchNewDeviceAlerts(params: {
             time: new Date(),
           })
           .catch((emailErr: unknown) => {
-            const msg = emailErr instanceof Error ? emailErr.message : String(emailErr);
+            const msg =
+              emailErr instanceof Error ? emailErr.message : String(emailErr);
             logger.warn(
               `Non-fatal error sending new device security email: ${msg}`,
             );
@@ -195,13 +196,13 @@ export async function dispatchNewDeviceAlerts(params: {
         emailDispatchErr instanceof Error
           ? emailDispatchErr.message
           : String(emailDispatchErr);
-      logger.warn(
-        `Non-fatal error in security email dispatch trigger: ${msg}`,
-      );
+      logger.warn(`Non-fatal error in security email dispatch trigger: ${msg}`);
     }
   } catch (alertGateErr: unknown) {
     const msg =
-      alertGateErr instanceof Error ? alertGateErr.message : String(alertGateErr);
+      alertGateErr instanceof Error
+        ? alertGateErr.message
+        : String(alertGateErr);
     logger.warn(`Non-fatal error during new-device alert gating: ${msg}`);
   }
 }

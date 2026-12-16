@@ -1,8 +1,10 @@
+import type { Redis } from '@upstash/redis';
 import {
   invalidateDashboardCache,
   invalidateEmployeeDashboardCache,
 } from '../../../insights/services/dashboard.service';
 import { NotificationsService } from '../../../notifications/services/notifications.service';
+import type { PrismaService } from '../../../prisma/prisma.service';
 import {
   clearAllLocalCache,
   getLocalCacheSize,
@@ -39,7 +41,7 @@ describe('Phase 5: Targeted Redis & In-Memory Fallback Caching Tests', () => {
       };
       jest
         .spyOn(rateLimitUtil, 'getSharedRedisClient')
-        .mockReturnValue(mockRedis as any);
+        .mockReturnValue(mockRedis as unknown as Redis);
 
       const mockFetch = jest.fn().mockResolvedValue({ revenue: 50000 });
 
@@ -54,9 +56,9 @@ describe('Phase 5: Targeted Redis & In-Memory Fallback Caching Tests', () => {
     it('should bound in-memory cache to maximum capacity (500 entries) without leaking memory', async () => {
       // Insert 550 unique items into local cache
       for (let i = 0; i < 550; i++) {
-        await getOrSetCache(`test:bounded:key-${i}`, 30, async () => ({
-          index: i,
-        }));
+        await getOrSetCache(`test:bounded:key-${i}`, 30, () =>
+          Promise.resolve({ index: i }),
+        );
       }
 
       // Memory size must never exceed 500
@@ -172,27 +174,33 @@ describe('Phase 5: Targeted Redis & In-Memory Fallback Caching Tests', () => {
   describe('5. NotificationsService Unread Count Caching & Invalidation', () => {
     it('should cache unread count and invalidate on markAsRead', async () => {
       let unreadCount = 5;
-      const mockPrisma: any = {
-        withTenantContext: jest.fn(async (_ctx, cb) => {
-          return cb({
-            notification: {
-              count: jest.fn(async () => unreadCount),
-              findUnique: jest.fn(async () => ({
-                id: 'notif-1',
-                tenantId: 'tenant-1',
-                userId: 'user-1',
-                isRead: false,
-              })),
-              update: jest.fn(async () => {
-                unreadCount--;
-                return { id: 'notif-1', isRead: true };
-              }),
-            },
-          });
-        }),
+      const mockPrisma = {
+        withTenantContext: jest.fn(
+          (_ctx: unknown, cb: (tx: unknown) => Promise<unknown>) => {
+            return cb({
+              notification: {
+                count: jest.fn(() => Promise.resolve(unreadCount)),
+                findUnique: jest.fn(() =>
+                  Promise.resolve({
+                    id: 'notif-1',
+                    tenantId: 'tenant-1',
+                    userId: 'user-1',
+                    isRead: false,
+                  }),
+                ),
+                update: jest.fn(() => {
+                  unreadCount--;
+                  return Promise.resolve({ id: 'notif-1', isRead: true });
+                }),
+              },
+            });
+          },
+        ),
       };
 
-      const service = new NotificationsService(mockPrisma);
+      const service = new NotificationsService(
+        mockPrisma as unknown as PrismaService,
+      );
 
       // 1. Initial count -> 5
       const count1 = await service.getUnreadCount('tenant-1', 'user-1');

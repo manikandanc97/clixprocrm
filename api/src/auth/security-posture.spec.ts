@@ -2,9 +2,9 @@ import { SecurityGovernanceService } from '../super-admin/services/security-gove
 
 describe('P7 Security Posture & Critical Override Suite', () => {
   let governanceService: SecurityGovernanceService;
-  let mockPrisma: any;
-  let mockSecOps: any;
-  let mockIncidents: any;
+  let mockPrisma: Record<string, unknown>;
+  let mockSecOps: { getSecurityHealth: jest.Mock };
+  let mockIncidents: { getSecurityCenterStatus: jest.Mock };
 
   beforeEach(() => {
     mockPrisma = {};
@@ -22,12 +22,13 @@ describe('P7 Security Posture & Critical Override Suite', () => {
       }),
     };
 
+    type GovArgs = ConstructorParameters<typeof SecurityGovernanceService>;
     governanceService = new SecurityGovernanceService(
-      mockPrisma,
-      mockSecOps,
-      {} as any,
-      {} as any,
-      mockIncidents,
+      mockPrisma as unknown as GovArgs[0],
+      mockSecOps as unknown as GovArgs[1],
+      {} as unknown as GovArgs[2],
+      {} as unknown as GovArgs[3],
+      mockIncidents as unknown as GovArgs[4],
     );
   });
 

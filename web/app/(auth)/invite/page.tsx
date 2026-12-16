@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
   Building2,
@@ -29,7 +29,11 @@ export default function InviteAcceptPage() {
   const router = useRouter();
   const { refreshUser } = useAuth();
 
-  const [token, setToken] = useState<string>("");
+  const [token] = useState<string>(() =>
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("token") || ""
+      : ""
+  );
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [accepting, setAccepting] = useState(false);
@@ -37,44 +41,52 @@ export default function InviteAcceptPage() {
   const [error, setError] = useState<string | null>(null);
   const [invitations, setInvitations] = useState<PendingInvitationSummary[]>([]);
 
-  const loadInvitationContext = useCallback(async (inviteToken: string) => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      const supabase = createClient();
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.user) {
-        setSessionEmail(null);
-        setLoading(false);
-        return;
-      }
-
-      setSessionEmail(session.user.email || null);
-
-      if (inviteToken) {
-        const preview = await previewInvitationByToken(inviteToken);
-        setInvitations([preview]);
-      } else {
-        const pending = await fetchPendingInvitations();
-        setInvitations(pending);
-      }
-    } catch (err: unknown) {
-      setError(getApiErrorMessage(err, "Unable to load invitation details."));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const t = params.get("token") || "";
-    setToken(t);
-    loadInvitationContext(t);
-  }, [loadInvitationContext]);
+    let cancelled = false;
+
+    async function loadInvitationContext(inviteToken: string) {
+      try {
+        const supabase = createClient();
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session?.user) {
+          if (!cancelled) {
+            setSessionEmail(null);
+            setLoading(false);
+          }
+          return;
+        }
+
+        if (!cancelled) {
+          setSessionEmail(session.user.email || null);
+        }
+
+        if (inviteToken) {
+          const preview = await previewInvitationByToken(inviteToken);
+          if (!cancelled) setInvitations([preview]);
+        } else {
+          const pending = await fetchPendingInvitations();
+          if (!cancelled) setInvitations(pending);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(
+            getApiErrorMessage(err, "Unable to load invitation details."),
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void loadInvitationContext(token);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   const handleGoogleContinue = async () => {
     try {

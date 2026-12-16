@@ -1,3 +1,5 @@
+import { PrismaClientOrTx } from '../types/prisma.types';
+
 interface CachedTenantMetadata {
   currency: string;
   expiresAt: number;
@@ -10,7 +12,7 @@ const tenantMetadataCache = new Map<string, CachedTenantMetadata>();
  * Avoids repeated database roundtrips on every controller method.
  */
 export async function getCachedTenantCurrency(
-  prisma: any,
+  prisma: PrismaClientOrTx,
   tenantId: string,
 ): Promise<string> {
   const now = Date.now();

@@ -20,10 +20,12 @@ import { SupabaseAuthGuard } from '../auth/supabase.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { RequirePlanLimit } from '../common/plans/plan-feature.decorator';
 import { PlanLimitGuard } from '../common/plans/plan-feature.guard';
+import type { TenantRequest } from '../common/types/request.types';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { TaskQueryDto } from './dto/task-query.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { TasksQueryService } from './services/tasks.query.service';
+import type { TaskExportQuery } from './services/tasks.export.service';
 import { TasksService } from './services/tasks.service';
 
 @Controller('crm/tasks')
@@ -36,11 +38,11 @@ export class TasksController {
 
   @Get()
   @Permissions('Tasks')
-  async getTasks(@Req() req: any, @Query() query: TaskQueryDto) {
+  async getTasks(@Req() req: TenantRequest, @Query() query: TaskQueryDto) {
     const data = await this.tasksQueryService.getTasks(req.tenantId, {
       ...query,
-      userId: req.user.id || req.user.sub,
-      role: req.user.role,
+      userId: req.user.id || req.user.sub || '',
+      role: typeof req.user.role === 'string' ? req.user.role : undefined,
     });
     // TaskQueryService returns an object `{ stats, dashboardStats, tasks, pagination }` natively
     return { success: true, data };
@@ -50,10 +52,10 @@ export class TasksController {
   @Permissions('Tasks')
   @UseGuards(PlanLimitGuard)
   @RequirePlanLimit('maxTasks')
-  async createTask(@Req() req: any, @Body() body: CreateTaskDto) {
+  async createTask(@Req() req: TenantRequest, @Body() body: CreateTaskDto) {
     const data = await this.tasksService.createTask(
       req.tenantId,
-      req.user.id || req.user.sub,
+      req.user.id || req.user.sub || '',
       body,
     );
     return { success: true, data };
@@ -61,10 +63,10 @@ export class TasksController {
 
   @Get('dashboard')
   @Permissions('Tasks')
-  async getDashboard(@Req() req: any) {
+  async getDashboard(@Req() req: TenantRequest) {
     const result = await this.tasksQueryService.getTasks(req.tenantId, {
-      userId: req.user.id || req.user.sub,
-      role: req.user.role,
+      userId: req.user.id || req.user.sub || '',
+      role: typeof req.user.role === 'string' ? req.user.role : undefined,
       limit: 1000,
     });
     return {
@@ -78,10 +80,13 @@ export class TasksController {
 
   @Get('board')
   @Permissions('Tasks')
-  async getBoard(@Req() req: any, @Query('search') search: string = '') {
+  async getBoard(
+    @Req() req: TenantRequest,
+    @Query('search') search: string = '',
+  ) {
     const result = await this.tasksQueryService.getTasks(req.tenantId, {
-      userId: req.user.id || req.user.sub,
-      role: req.user.role,
+      userId: req.user.id || req.user.sub || '',
+      role: typeof req.user.role === 'string' ? req.user.role : undefined,
       limit: 1000,
       search,
     });
@@ -101,13 +106,13 @@ export class TasksController {
   @Get('calendar')
   @Permissions('Tasks')
   async getCalendar(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
     const result = await this.tasksQueryService.getTasks(req.tenantId, {
-      userId: req.user.id || req.user.sub,
-      role: req.user.role,
+      userId: req.user.id || req.user.sub || '',
+      role: typeof req.user.role === 'string' ? req.user.role : undefined,
       limit: 500,
       startDate,
       endDate,
@@ -130,10 +135,18 @@ export class TasksController {
 
   @Get('export')
   @Permissions('Tasks')
-  async exportTasks(@Req() req: any, @Query() query: any, @Res() res: any) {
+  async exportTasks(
+    @Req() req: TenantRequest,
+    @Query() query: TaskExportQuery,
+    @Res()
+    res: {
+      setHeader: (name: string, value: string) => void;
+      status: (code: number) => { send: (body: string) => unknown };
+    },
+  ) {
     const csvString = await this.tasksQueryService.exportTasks(
       req.tenantId,
-      req.user.id || req.user.sub,
+      req.user.id || req.user.sub || '',
       query,
     );
     res.setHeader('Content-Type', 'text/csv');
@@ -146,10 +159,10 @@ export class TasksController {
 
   @Get(':id')
   @Permissions('Tasks')
-  async getTaskById(@Req() req: any, @Param('id') id: string) {
+  async getTaskById(@Req() req: TenantRequest, @Param('id') id: string) {
     const data = await this.tasksQueryService.getTaskById(req.tenantId, id, {
-      userId: req.user.id || req.user.sub,
-      role: req.user.role,
+      userId: req.user.id || req.user.sub || '',
+      role: typeof req.user.role === 'string' ? req.user.role : undefined,
     });
     if (!data) {
       throw new HttpException('Task not found', HttpStatus.NOT_FOUND);
@@ -160,7 +173,7 @@ export class TasksController {
   @Put(':id')
   @Permissions('Tasks')
   async updateTask(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body() body: UpdateTaskDto,
   ) {
@@ -175,14 +188,14 @@ export class TasksController {
 
   @Get(':id/history')
   @Permissions('Tasks')
-  async getTaskHistory(@Req() req: any, @Param('id') id: string) {
+  async getTaskHistory(@Req() req: TenantRequest, @Param('id') id: string) {
     const data = await this.tasksQueryService.getTaskHistory(req.tenantId, id);
     return { success: true, data };
   }
 
   @Delete(':id')
   @Permissions('Tasks')
-  async deleteTask(@Req() req: any, @Param('id') id: string) {
+  async deleteTask(@Req() req: TenantRequest, @Param('id') id: string) {
     const data = await this.tasksService.deleteTask(req.tenantId, req.user, id);
     return { success: true, data };
   }
@@ -190,9 +203,14 @@ export class TasksController {
   @Post(':id/timeline')
   @Permissions('Tasks')
   async addTimelineEvent(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Body() body: { action: string; description?: string; metadata?: any },
+    @Body()
+    body: {
+      action: string;
+      description?: string;
+      metadata?: Record<string, unknown>;
+    },
   ) {
     const data = await this.tasksService.addTimelineEvent(
       req.tenantId,
@@ -206,7 +224,7 @@ export class TasksController {
   @Patch(':id/progress')
   @Permissions('Tasks')
   async updateProgress(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body('progress') progress: number,
   ) {
@@ -222,7 +240,7 @@ export class TasksController {
   @Post(':id/complete')
   @Permissions('Tasks')
   async completeTask(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body('note') note?: string,
   ) {
@@ -237,7 +255,7 @@ export class TasksController {
 
   @Post(':id/blockers/resolve')
   @Permissions('Tasks')
-  async resolveBlocker(@Req() req: any, @Param('id') id: string) {
+  async resolveBlocker(@Req() req: TenantRequest, @Param('id') id: string) {
     const data = await this.tasksService.resolveBlocker(
       req.tenantId,
       req.user,

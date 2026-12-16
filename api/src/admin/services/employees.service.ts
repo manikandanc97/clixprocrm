@@ -5,7 +5,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataScope, Prisma, UserStatus } from '@prisma/client';
+import { Prisma, UserStatus } from '@prisma/client';
 import { invalidateGetMeCacheAsync } from '../../auth/auth-profile-cache.util';
 import {
   invalidateSessionCacheAsync,

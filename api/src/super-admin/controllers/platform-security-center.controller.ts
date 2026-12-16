@@ -15,6 +15,7 @@ import { RequireAal } from '../../auth/aal.decorator';
 import { AalGuard } from '../../auth/aal.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
+import type { SuperAdminRequest } from '../../common/types/request.types';
 import { EmergencySecurityService } from '../services/emergency-security.service';
 import type {
   CreateIncidentDto,
@@ -53,14 +54,20 @@ export class PlatformSecurityCenterController {
 
   @Post('incidents')
   @HttpCode(HttpStatus.CREATED)
-  async createIncident(@Body() body: CreateIncidentDto, @Req() req: any) {
+  async createIncident(
+    @Body() body: CreateIncidentDto,
+    @Req() req: SuperAdminRequest,
+  ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.incidentsService.createIncident(body, actorId);
     return { success: true, data };
   }
 
   @Patch('incidents/:id/acknowledge')
-  async acknowledgeIncident(@Param('id') id: string, @Req() req: any) {
+  async acknowledgeIncident(
+    @Param('id') id: string,
+    @Req() req: SuperAdminRequest,
+  ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.incidentsService.acknowledgeIncident(id, actorId);
     return { success: true, data };
@@ -70,7 +77,7 @@ export class PlatformSecurityCenterController {
   async updateIncidentStatus(
     @Param('id') id: string,
     @Body() body: { status: string; notes?: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.incidentsService.updateIncidentStatus(
@@ -87,7 +94,7 @@ export class PlatformSecurityCenterController {
   async resolveIncident(
     @Param('id') id: string,
     @Body() body: { resolutionNotes: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.incidentsService.resolveIncident(
@@ -104,7 +111,7 @@ export class PlatformSecurityCenterController {
   async emergencyRevokeUser(
     @Param('userId') userId: string,
     @Body() body: { reason: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.emergencyService.revokeUserSessions(
@@ -120,7 +127,7 @@ export class PlatformSecurityCenterController {
   async emergencyLockUser(
     @Param('userId') userId: string,
     @Body() body: { reason: string; confirmation: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.emergencyService.lockUser(
@@ -137,7 +144,7 @@ export class PlatformSecurityCenterController {
   async emergencyUnlockUser(
     @Param('userId') userId: string,
     @Body() body: { reason: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.emergencyService.unlockUser(
@@ -153,7 +160,7 @@ export class PlatformSecurityCenterController {
   async emergencyLockTenant(
     @Param('tenantId') tenantId: string,
     @Body() body: { reason: string; confirmation: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.emergencyService.lockTenant(
@@ -170,7 +177,7 @@ export class PlatformSecurityCenterController {
   async emergencyUnlockTenant(
     @Param('tenantId') tenantId: string,
     @Body() body: { reason: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.emergencyService.unlockTenant(
@@ -183,7 +190,7 @@ export class PlatformSecurityCenterController {
 
   @Post('emergency/generate-break-glass-code')
   @HttpCode(HttpStatus.OK)
-  async generateBreakGlassCode(@Req() req: any) {
+  async generateBreakGlassCode(@Req() req: SuperAdminRequest) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const code = await this.emergencyService.generateBreakGlassCode(actorId);
     return { success: true, data: { confirmationCode: code } };
@@ -194,7 +201,7 @@ export class PlatformSecurityCenterController {
   async enablePlatformEmergency(
     @Body()
     body: { reason: string; confirmation: string; confirmationCode: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.emergencyService.enablePlatformEmergency(
@@ -210,7 +217,7 @@ export class PlatformSecurityCenterController {
   @HttpCode(HttpStatus.OK)
   async disablePlatformEmergency(
     @Body() body: { reason: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.emergencyService.disablePlatformEmergency(

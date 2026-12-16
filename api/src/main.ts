@@ -1,7 +1,12 @@
 import * as dns from 'dns';
 try {
   dns.setDefaultResultOrder('ipv4first');
-} catch {}
+} catch {
+  // Ignore on runtimes that do not support setDefaultResultOrder
+}
+
+import helmet from '@fastify/helmet';
+import multipart from '@fastify/multipart';
 
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -34,14 +39,15 @@ async function bootstrap() {
   );
 
   // Register fastify-multipart to support file uploads
-  await app.register(require('@fastify/multipart'), {
+  type FastifyRegisterPlugin = Parameters<typeof app.register>[0];
+  await app.register(multipart as unknown as FastifyRegisterPlugin, {
     limits: {
       fileSize: 25 * 1024 * 1024, // 25MB
     },
   });
 
   // Register @fastify/helmet for production security headers
-  await app.register(require('@fastify/helmet'), {
+  await app.register(helmet as unknown as FastifyRegisterPlugin, {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],

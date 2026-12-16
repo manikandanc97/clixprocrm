@@ -54,7 +54,12 @@ function parseRedisUrl(redisUrl: string) {
       username,
       password,
       db: isNaN(db) ? 0 : db,
-      tls: isTls ? { rejectUnauthorized: false } : undefined,
+      tls: isTls
+        ? {
+            rejectUnauthorized:
+              process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
+          }
+        : undefined,
       maxRetriesPerRequest: null,
       enableReadyCheck: false,
       lazyConnect: true,
@@ -100,7 +105,7 @@ function parseRedisUrl(redisUrl: string) {
             throw new Error(msg);
           }
           logger.warn(
-            '[QUEUE] REDIS_URL not configured. Defaulting to local redis://127.0.0.1:6379 with bounded backoff for non-production environment. Start local Redis or configure REDIS_URL in .env to process asynchronous background queue jobs.',
+            '[QUEUE] REDIS_URL not configured. BullMQ local fallback (127.0.0.1:6379) configured with zero-retry fail-fast for non-production environment. Start local Redis or configure REDIS_URL in .env to process asynchronous background queue jobs.',
           );
           return {
             connection: {
@@ -110,12 +115,7 @@ function parseRedisUrl(redisUrl: string) {
               enableReadyCheck: false,
               lazyConnect: true,
               enableOfflineQueue: false,
-              retryStrategy: (times: number) => {
-                if (times > 2) {
-                  return null;
-                }
-                return Math.min(times * 1000, 3000);
-              },
+              retryStrategy: () => null,
             },
           };
         }

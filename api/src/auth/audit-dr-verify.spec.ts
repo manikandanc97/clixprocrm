@@ -1,15 +1,44 @@
+import type { PrismaService } from '../prisma/prisma.service';
 import { AuditArchiveService } from '../common/audit/archive/audit-archive.service';
 import { AuditLoggerService } from '../common/audit/audit-logger.service';
 import { AuditDisasterRecoveryService } from '../common/audit/integrity/audit-dr.service';
 
+interface MockAuditLogRow {
+  id?: string;
+  tenantId?: string | null;
+  [key: string]: unknown;
+}
+
+interface MockOutboxRow {
+  id: string;
+  attempts: number;
+  auditLogId?: string;
+  createdAt: Date;
+  [key: string]: unknown;
+}
+
 describe('P3 Disaster Recovery Verification Dry Run Suite', () => {
-  let mockPrisma: any;
+  let mockPrisma: {
+    $executeRawUnsafe: jest.Mock;
+    $transaction: jest.Mock;
+    auditLog: {
+      findFirst: jest.Mock;
+      findMany: jest.Mock;
+      findUnique: jest.Mock;
+      create: jest.Mock;
+    };
+    auditArchiveOutbox: {
+      create: jest.Mock;
+      findMany: jest.Mock;
+      update: jest.Mock;
+    };
+  };
   let auditLogger: AuditLoggerService;
   let archiveService: AuditArchiveService;
   let drService: AuditDisasterRecoveryService;
 
-  let storedLogs: any[] = [];
-  let storedOutbox: any[] = [];
+  let storedLogs: MockAuditLogRow[] = [];
+  let storedOutbox: MockOutboxRow[] = [];
 
   beforeEach(() => {
     storedLogs = [];
@@ -17,43 +46,57 @@ describe('P3 Disaster Recovery Verification Dry Run Suite', () => {
 
     mockPrisma = {
       $executeRawUnsafe: jest.fn().mockResolvedValue(1),
-      $transaction: jest.fn().mockImplementation((cb) => cb(mockPrisma)),
+      $transaction: jest.fn(),
       auditLog: {
-        findFirst: jest.fn().mockImplementation(({ where }) => {
-          const tenantId = where?.tenantId;
-          const matching = storedLogs.filter((l) =>
-            tenantId !== undefined ? l.tenantId === tenantId : true,
-          );
-          return Promise.resolve(matching[matching.length - 1] || null);
-        }),
-        findMany: jest.fn().mockImplementation(({ where }) => {
-          const tenantId = where?.tenantId;
-          const matching = storedLogs.filter((l) =>
-            tenantId !== undefined ? l.tenantId === tenantId : true,
-          );
-          return Promise.resolve([...matching]);
-        }),
-        findUnique: jest.fn().mockImplementation(({ where }) => {
-          const found = storedLogs.find((l) => l.id === where.id);
-          return Promise.resolve(found || null);
-        }),
-        create: jest.fn().mockImplementation(({ data }) => {
-          const record = { ...data };
-          storedLogs.push(record);
-          return Promise.resolve(record);
-        }),
+        findFirst: jest
+          .fn()
+          .mockImplementation(
+            ({ where }: { where?: { tenantId?: string | null } }) => {
+              const tenantId = where?.tenantId;
+              const matching = storedLogs.filter((l) =>
+                tenantId !== undefined ? l.tenantId === tenantId : true,
+              );
+              return Promise.resolve(matching[matching.length - 1] || null);
+            },
+          ),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            ({ where }: { where?: { tenantId?: string | null } }) => {
+              const tenantId = where?.tenantId;
+              const matching = storedLogs.filter((l) =>
+                tenantId !== undefined ? l.tenantId === tenantId : true,
+              );
+              return Promise.resolve([...matching]);
+            },
+          ),
+        findUnique: jest
+          .fn()
+          .mockImplementation(({ where }: { where: { id: string } }) => {
+            const found = storedLogs.find((l) => l.id === where.id);
+            return Promise.resolve(found || null);
+          }),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: MockAuditLogRow }) => {
+            const record: MockAuditLogRow = { ...data };
+            storedLogs.push(record);
+            return Promise.resolve(record);
+          }),
       },
       auditArchiveOutbox: {
-        create: jest.fn().mockImplementation(({ data }) => {
-          const record = {
-            id: `outbox-${storedOutbox.length + 1}`,
-            attempts: 0,
-            createdAt: new Date(),
-            ...data,
-          };
-          storedOutbox.push(record);
-          return Promise.resolve(record);
-        }),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: Record<string, unknown> }) => {
+            const record: MockOutboxRow = {
+              id: `outbox-${storedOutbox.length + 1}`,
+              attempts: 0,
+              createdAt: new Date(),
+              ...data,
+            };
+            storedOutbox.push(record);
+            return Promise.resolve(record);
+          }),
         findMany: jest.fn().mockImplementation(() =>
           Promise.resolve(
             storedOutbox.map((o) => ({
@@ -62,20 +105,34 @@ describe('P3 Disaster Recovery Verification Dry Run Suite', () => {
             })),
           ),
         ),
-        update: jest.fn().mockImplementation(({ where, data }) => {
-          const idx = storedOutbox.findIndex((o) => o.id === where.id);
-          if (idx !== -1) {
-            storedOutbox[idx] = { ...storedOutbox[idx], ...data };
-            return Promise.resolve(storedOutbox[idx]);
-          }
-          return Promise.resolve(null);
-        }),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({
+              where,
+              data,
+            }: {
+              where: { id: string };
+              data: Record<string, unknown>;
+            }) => {
+              const idx = storedOutbox.findIndex((o) => o.id === where.id);
+              if (idx !== -1) {
+                storedOutbox[idx] = { ...storedOutbox[idx], ...data };
+                return Promise.resolve(storedOutbox[idx]);
+              }
+              return Promise.resolve(null);
+            },
+          ),
       },
     };
+    mockPrisma.$transaction.mockImplementation(
+      (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+    );
 
-    auditLogger = new AuditLoggerService(mockPrisma);
-    archiveService = new AuditArchiveService(mockPrisma);
-    drService = new AuditDisasterRecoveryService(mockPrisma, archiveService);
+    const prismaService = mockPrisma as unknown as PrismaService;
+    auditLogger = new AuditLoggerService(prismaService);
+    archiveService = new AuditArchiveService(prismaService);
+    drService = new AuditDisasterRecoveryService(prismaService, archiveService);
   });
 
   describe('1. DR Restore Dry Run', () => {

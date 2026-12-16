@@ -6,8 +6,11 @@ import { PlatformSupportTicketsService } from './platform-support-tickets.servic
 
 describe('PlatformSupportTicketsService (Super Admin Operations)', () => {
   let service: PlatformSupportTicketsService;
-  let mockPrisma: any;
-  let mockNotifications: any;
+  let mockPrisma: {
+    withTenantContext: jest.Mock;
+    createSealedAuditLog: jest.Mock;
+  };
+  let mockNotifications: { createNotification: jest.Mock };
 
   const mockTicket = {
     id: 'ticket-101',
@@ -40,26 +43,35 @@ describe('PlatformSupportTicketsService (Super Admin Operations)', () => {
 
   beforeEach(async () => {
     mockPrisma = {
-      withTenantContext: jest.fn(async (opts, cb) => {
-        expect(opts.isSuperAdmin).toBe(true);
-        const tx = {
-          supportTicket: {
-            findMany: jest.fn().mockResolvedValue([mockTicket]),
-            count: jest.fn().mockResolvedValue(1),
-            findFirst: jest.fn().mockResolvedValue(mockTicket),
-            update: jest.fn().mockImplementation((args) => {
-              return Promise.resolve({ ...mockTicket, ...args.data });
-            }),
-          },
-          supportTicketMessage: {
-            create: jest.fn().mockResolvedValue({ id: 'msg-staff-1' }),
-          },
-          user: {
-            findMany: jest.fn().mockResolvedValue([{ id: 'sa-1' }]),
-          },
-        };
-        return cb(tx);
-      }),
+      withTenantContext: jest.fn(
+        (
+          opts: { isSuperAdmin?: boolean },
+          cb: (tx: unknown) => Promise<unknown>,
+        ) => {
+          expect(opts.isSuperAdmin).toBe(true);
+          const tx = {
+            supportTicket: {
+              findMany: jest.fn().mockResolvedValue([mockTicket]),
+              count: jest.fn().mockResolvedValue(1),
+              findFirst: jest.fn().mockResolvedValue(mockTicket),
+              update: jest
+                .fn()
+                .mockImplementation(
+                  (args: { data: Record<string, unknown> }) => {
+                    return Promise.resolve({ ...mockTicket, ...args.data });
+                  },
+                ),
+            },
+            supportTicketMessage: {
+              create: jest.fn().mockResolvedValue({ id: 'msg-staff-1' }),
+            },
+            user: {
+              findMany: jest.fn().mockResolvedValue([{ id: 'sa-1' }]),
+            },
+          };
+          return cb(tx);
+        },
+      ),
       createSealedAuditLog: jest.fn().mockResolvedValue({ id: 'audit-log-1' }),
     };
 

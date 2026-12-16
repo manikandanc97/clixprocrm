@@ -15,6 +15,10 @@ import {
 } from '@nestjs/common';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
+import {
+  assertAuthenticatedRequest,
+  type SuperAdminRequest,
+} from '../../common/types/request.types';
 import { parsePaginationParams } from '../../common/utils/pagination.util';
 import { PlatformOrganizationsService } from '../services/platform-organizations.service';
 
@@ -55,15 +59,30 @@ export class PlatformOrganizationsController {
   }
 
   @Post()
-  async createOrganization(@Req() req: any, @Body() body: any) {
-    if (!body.name) {
+  async createOrganization(
+    @Req() req: SuperAdminRequest,
+    @Body()
+    body: {
+      name: string;
+      slug?: string;
+      plan?: string;
+      ownerEmail?: string;
+      ownerName?: string;
+      status?: 'ACTIVE' | 'SUSPENDED';
+    },
+  ) {
+    assertAuthenticatedRequest(req);
+    if (!body?.name) {
       throw new HttpException(
         { success: false, message: 'Organization name is required' },
         HttpStatus.BAD_REQUEST,
       );
     }
 
-    const data = await this.orgsService.createOrganization(body, req.user.id);
+    const data = await this.orgsService.createOrganization(
+      body,
+      req.user.id || req.user.sub || '',
+    );
     return {
       success: true,
       data,
@@ -73,14 +92,23 @@ export class PlatformOrganizationsController {
 
   @Put(':id')
   async updateOrganization(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body()
+    body: {
+      name?: string;
+      slug?: string;
+      plan?: string;
+      status?: 'ACTIVE' | 'SUSPENDED';
+      currency?: string;
+      timezone?: string;
+    },
   ) {
+    assertAuthenticatedRequest(req);
     const data = await this.orgsService.updateOrganization(
       id,
       body,
-      req.user.id,
+      req.user.id || req.user.sub || '',
     );
     return {
       success: true,
@@ -91,10 +119,11 @@ export class PlatformOrganizationsController {
 
   @Patch(':id/status')
   async updateStatus(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Param('id') id: string,
     @Body() body: { status: 'ACTIVE' | 'SUSPENDED'; reason?: string },
   ) {
+    assertAuthenticatedRequest(req);
     if (!body.status || !['ACTIVE', 'SUSPENDED'].includes(body.status)) {
       throw new HttpException(
         {
@@ -108,7 +137,7 @@ export class PlatformOrganizationsController {
     const data = await this.orgsService.updateStatus(
       id,
       body.status,
-      req.user.id,
+      req.user.id || req.user.sub || '',
       body.reason,
     );
     return {
@@ -119,8 +148,15 @@ export class PlatformOrganizationsController {
   }
 
   @Delete(':id')
-  async deleteOrganization(@Req() req: any, @Param('id') id: string) {
-    const data = await this.orgsService.deleteOrganization(id, req.user.id);
+  async deleteOrganization(
+    @Req() req: SuperAdminRequest,
+    @Param('id') id: string,
+  ) {
+    assertAuthenticatedRequest(req);
+    const data = await this.orgsService.deleteOrganization(
+      id,
+      req.user.id || req.user.sub || '',
+    );
     return {
       success: true,
       data,

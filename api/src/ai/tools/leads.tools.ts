@@ -1,7 +1,9 @@
+import { LeadPriority, LeadStage, Prisma } from '@prisma/client';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { PERMISSION_MODULES } from '../../common/role-permissions.constants';
+import { getErrorMessage } from '../../common/types/error.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiSecurityService, UserSecurityContext } from '../ai-security.service';
 
@@ -21,7 +23,7 @@ export function buildLeadsTools(
     getLeads: tool({
       description:
         'Get a list of leads visible to the user. Optionally filter by priority, stage, or converted status.',
-      parameters: z.object({
+      inputSchema: z.object({
         limit: z
           .number()
           .optional()
@@ -74,9 +76,9 @@ export function buildLeadsTools(
           const visibilityFilter =
             aiSecurityService.getLeadsVisibilityFilter(userContext);
 
-          const whereClause: any = { ...visibilityFilter };
-          if (priority) whereClause.priority = priority;
-          if (stage) whereClause.stage = stage;
+          const whereClause: Prisma.LeadWhereInput = { ...visibilityFilter };
+          if (priority) whereClause.priority = priority as LeadPriority;
+          if (stage) whereClause.stage = stage as LeadStage;
           if (isConverted !== undefined) whereClause.isConverted = isConverted;
 
           const leads = await prisma.withTenantContext(
@@ -121,16 +123,17 @@ export function buildLeadsTools(
             isConverted: l.isConverted,
             createdAt: l.createdAt.toISOString(),
           }));
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
-          return { error: 'Failed to fetch leads.', details: e.message };
+          return { error: 'Failed to fetch leads.', details: message };
         }
       },
-    } as any),
+    }),
   };
 }

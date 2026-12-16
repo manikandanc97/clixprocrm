@@ -67,11 +67,16 @@ export const revokedSessionsCache = new BoundedLruCache<true>(
   AUTH_CACHE_LOCAL_MAX_ENTRIES,
 );
 
-let cachedPlatformSecurityState: { state: PlatformStateSnapshot | null; expiresAt: number } | null =
-  null;
-let cachedPlatformConfig: { config: PlatformStateSnapshot | null; expiresAt: number } | null =
-  null;
-export type SupabaseClientLike = SupabaseClient | { auth: Record<string, unknown> };
+let cachedPlatformSecurityState: {
+  state: PlatformStateSnapshot | null;
+  expiresAt: number;
+} | null = null;
+let cachedPlatformConfig: {
+  config: PlatformStateSnapshot | null;
+  expiresAt: number;
+} | null = null;
+export type SupabaseClientLike =
+  SupabaseClient | { auth: Record<string, unknown> };
 let cachedSupabaseClient: SupabaseClientLike | null = null;
 
 setInterval(() => {
@@ -127,8 +132,7 @@ export function getSupabaseClient(): SupabaseClientLike {
   cachedSupabaseClient = createClient(supabaseUrl, supabaseKey, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: {
-      fetch: (url, options) =>
-        fetch(url, { ...options, keepalive: true } as RequestInit),
+      fetch: (url, options) => fetch(url, { ...options, keepalive: true }),
     },
   });
   return cachedSupabaseClient;

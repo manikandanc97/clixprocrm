@@ -9,9 +9,14 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import type { AuthenticatedRequest } from '../common/types/request.types';
+import {
+  assertAuthenticatedRequest,
+  getRequestIp,
+  getRequestUserAgent,
+} from '../common/types/request.types';
 import {
   checkRateLimit,
-  getClientIp,
   incrementRateLimit,
   RATE_LIMITS,
 } from '../common/utils/rate-limit.util';
@@ -24,9 +29,10 @@ export class SessionsController {
   constructor(private readonly sessionsService: SessionsService) {}
 
   @Get()
-  async getSessions(@Req() req: any) {
-    const userId = req.user.id || req.user.sub;
-    const ip = getClientIp(req);
+  async getSessions(@Req() req: AuthenticatedRequest) {
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
+    const ip = getRequestIp(req) || '127.0.0.1';
     const identifier = `auth:sessions:list:${userId}:${ip}`;
 
     const rateLimit = await checkRateLimit(
@@ -65,11 +71,15 @@ export class SessionsController {
   }
 
   @Delete(':id')
-  async revokeSession(@Req() req: any, @Param('id') id: string) {
-    const userId = req.user.id || req.user.sub;
-    const ip = getClientIp(req);
-    const userAgent = req.headers['user-agent'];
-    const identifier = `auth:sessions:revoke:${userId}:${ip}`;
+  async revokeSession(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
+    const ip = getRequestIp(req);
+    const userAgent = getRequestUserAgent(req);
+    const identifier = `auth:sessions:revoke:${userId}:${ip || '127.0.0.1'}`;
 
     const rateLimit = await checkRateLimit(
       identifier,
@@ -95,7 +105,7 @@ export class SessionsController {
       userId,
       id,
       currentSessionId,
-      typeof ip === 'string' ? ip : undefined,
+      ip,
       userAgent,
     );
 
@@ -107,11 +117,12 @@ export class SessionsController {
   }
 
   @Post('revoke-all-other')
-  async revokeAllOtherSessions(@Req() req: any) {
-    const userId = req.user.id || req.user.sub;
-    const ip = getClientIp(req);
-    const userAgent = req.headers['user-agent'];
-    const identifier = `auth:sessions:revoke-all:${userId}:${ip}`;
+  async revokeAllOtherSessions(@Req() req: AuthenticatedRequest) {
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
+    const ip = getRequestIp(req);
+    const userAgent = getRequestUserAgent(req);
+    const identifier = `auth:sessions:revoke-all:${userId}:${ip || '127.0.0.1'}`;
 
     const rateLimit = await checkRateLimit(
       identifier,
@@ -135,8 +146,8 @@ export class SessionsController {
     const currentSessionId = req.sessionId || req.user.sessionId;
     const result = await this.sessionsService.revokeAllOtherSessions(
       userId,
-      currentSessionId,
-      typeof ip === 'string' ? ip : undefined,
+      currentSessionId || '',
+      ip,
       userAgent,
     );
 

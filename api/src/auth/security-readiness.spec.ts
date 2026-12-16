@@ -2,7 +2,7 @@ import { SecurityGovernanceService } from '../super-admin/services/security-gove
 
 describe('P7 Security Readiness Score Calculation Suite', () => {
   let governanceService: SecurityGovernanceService;
-  let mockSecOps: any;
+  let mockSecOps: { getSecurityHealth: jest.Mock };
 
   beforeEach(() => {
     mockSecOps = {
@@ -12,12 +12,13 @@ describe('P7 Security Readiness Score Calculation Suite', () => {
       }),
     };
 
+    type GovArgs = ConstructorParameters<typeof SecurityGovernanceService>;
     governanceService = new SecurityGovernanceService(
-      {} as any,
-      mockSecOps,
-      {} as any,
-      {} as any,
-      {} as any,
+      {} as unknown as GovArgs[0],
+      mockSecOps as unknown as GovArgs[1],
+      {} as unknown as GovArgs[2],
+      {} as unknown as GovArgs[3],
+      {} as unknown as GovArgs[4],
     );
   });
 

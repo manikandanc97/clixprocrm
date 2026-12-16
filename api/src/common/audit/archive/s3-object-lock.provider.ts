@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { getErrorMessage } from '../../../common/types/error.types';
 import {
   AuditArchiveProvider,
   CanonicalAuditArchiveRecord,
@@ -99,9 +100,9 @@ export class S3ObjectLockProvider implements AuditArchiveProvider {
         const versionId = response.headers.get('x-amz-version-id') || undefined;
 
         return { objectKey: key, versionId, etag };
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.logger.error(
-          `S3 Object Lock upload error for ${key}: ${err?.message || err}`,
+          `S3 Object Lock upload error for ${key}: ${getErrorMessage(err)}`,
         );
         throw err;
       }
@@ -140,17 +141,19 @@ export class S3ObjectLockProvider implements AuditArchiveProvider {
         if (!response.ok) {
           throw new Error(`S3 GET failed with status ${response.status}`);
         }
-        return await response.json();
-      } catch (err: any) {
+        return (await response.json()) as CanonicalAuditArchiveRecord;
+      } catch (err: unknown) {
         this.logger.error(
-          `S3 getObject error for ${key}: ${err?.message || err}`,
+          `S3 getObject error for ${key}: ${getErrorMessage(err)}`,
         );
         throw err;
       }
     }
 
     const stored = this.inMemoryStorage.get(key);
-    return stored ? JSON.parse(JSON.stringify(stored.data)) : null;
+    return stored
+      ? (JSON.parse(JSON.stringify(stored.data)) as CanonicalAuditArchiveRecord)
+      : null;
   }
 
   async headObject(key: string): Promise<HeadArchiveResult> {
@@ -173,9 +176,9 @@ export class S3ObjectLockProvider implements AuditArchiveProvider {
         const recordHash =
           response.headers.get('x-amz-meta-record-hash') || undefined;
         return { exists: true, recordHash };
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.logger.error(
-          `S3 headObject error for ${key}: ${err?.message || err}`,
+          `S3 headObject error for ${key}: ${getErrorMessage(err)}`,
         );
         throw err;
       }

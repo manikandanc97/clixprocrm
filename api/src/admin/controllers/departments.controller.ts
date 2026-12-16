@@ -16,12 +16,29 @@ import { PermissionsGuard } from '../../auth/permissions.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
 import {
+  getErrorMessage,
+  getErrorStatus,
+} from '../../common/types/error.types';
+import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../../common/types/request.types';
+import {
   checkRateLimit,
   getClientIp,
   incrementRateLimit,
   RATE_LIMITS,
 } from '../../common/utils/rate-limit.util';
 import { DepartmentsService } from '../services/departments.service';
+
+interface DepartmentBody {
+  name?: string;
+  description?: string;
+}
+
+type DepartmentRequest = TenantRequest & {
+  res?: { setHeader?: (name: string, value: string) => void };
+};
 
 @Controller('crm/departments')
 @UseGuards(SupabaseAuthGuard, TenantGuard, PermissionsGuard)
@@ -30,15 +47,20 @@ export class DepartmentsController {
 
   @Get()
   @Permissions('Employees:View')
-  async getDepartments(@Req() req: any) {
+  async getDepartments(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const data = await this.departmentsService.getDepartments(req.tenantId);
     return { success: true, data };
   }
 
   @Post()
   @Permissions('Employees:Manage')
-  async createDepartment(@Req() req: any, @Body() body: any) {
-    const { name, description } = body;
+  async createDepartment(
+    @Req() req: TenantRequest,
+    @Body() body: DepartmentBody,
+  ) {
+    assertTenantRequest(req);
+    const { name, description } = body ?? {};
     if (!name) {
       throw new HttpException(
         { success: false, message: 'Name is required' },
@@ -49,7 +71,7 @@ export class DepartmentsController {
     try {
       const data = await this.departmentsService.createDepartment(
         req.tenantId,
-        req.user.sub,
+        req.user.sub || req.user.id || '',
         name,
         description,
       );
@@ -58,9 +80,9 @@ export class DepartmentsController {
         data,
         message: 'Department created successfully',
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new HttpException(
-        { success: false, message: error.message },
+        { success: false, message: getErrorMessage(error) },
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -69,17 +91,18 @@ export class DepartmentsController {
   @Put(':id')
   @Permissions('Employees:Manage')
   async updateDepartment(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: DepartmentBody,
   ) {
-    const { name, description } = body;
+    assertTenantRequest(req);
+    const { name, description } = body ?? {};
     try {
       const data = await this.departmentsService.updateDepartment(
         req.tenantId,
         id,
-        req.user.sub,
-        name,
+        req.user.sub || req.user.id || '',
+        name ?? '',
         description,
       );
       return {
@@ -87,17 +110,21 @@ export class DepartmentsController {
         message: 'Department updated successfully',
         data,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new HttpException(
-        { success: false, message: error.message },
-        error.status || HttpStatus.BAD_REQUEST,
+        { success: false, message: getErrorMessage(error) },
+        getErrorStatus(error) || HttpStatus.BAD_REQUEST,
       );
     }
   }
 
   @Delete(':id')
   @Permissions('Employees:Manage')
-  async deleteDepartment(@Req() req: any, @Param('id') id: string) {
+  async deleteDepartment(
+    @Req() req: DepartmentRequest,
+    @Param('id') id: string,
+  ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `delete_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.DELETE);
@@ -105,7 +132,7 @@ export class DepartmentsController {
       const retryAfterSeconds = Math.ceil(
         (rateLimit.resetTime - Date.now()) / 1000,
       );
-      req.res?.setHeader('Retry-After', retryAfterSeconds.toString());
+      req.res?.setHeader?.('Retry-After', retryAfterSeconds.toString());
       throw new HttpException(
         {
           success: false,
@@ -123,13 +150,13 @@ export class DepartmentsController {
       await this.departmentsService.deleteDepartment(
         req.tenantId,
         id,
-        req.user.sub,
+        req.user.sub || req.user.id || '',
       );
       return { success: true, message: 'Department deleted successfully' };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new HttpException(
-        { success: false, message: error.message },
-        error.status || HttpStatus.BAD_REQUEST,
+        { success: false, message: getErrorMessage(error) },
+        getErrorStatus(error) || HttpStatus.BAD_REQUEST,
       );
     }
   }

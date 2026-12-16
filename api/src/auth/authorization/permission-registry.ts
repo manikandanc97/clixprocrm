@@ -694,10 +694,6 @@ export const PERMISSION_REGISTRY: PermissionDefinition[] = [
   },
 ];
 
-const PERMISSION_KEY_MAP = new Map<string, PermissionDefinition>(
-  PERMISSION_REGISTRY.map((p) => [p.key.toLowerCase(), p]),
-);
-
 /**
  * Normalizes legacy module names (e.g. "Leads", "Deals", "Roles") to canonical permission format
  */

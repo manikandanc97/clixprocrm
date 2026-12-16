@@ -1,16 +1,67 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import type { PrismaService } from '../prisma/prisma.service';
 import { sanitizeAuditDetails } from '../common/utils/audit-sanitizer.util';
 import { PlatformOrganizationsService } from '../super-admin/services/platform-organizations.service';
 import { AuthService } from './auth.service';
 import { MfaService } from './mfa.service';
-import { SessionsService } from './sessions.service';
 
 describe('P0 AuditLog Immutability & Tamper-Resistance Security Suite', () => {
-  let mockPrisma: any;
+  let mockPrisma: {
+    auditLog: {
+      create: jest.Mock;
+      findMany: jest.Mock;
+      count: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+      delete: jest.Mock;
+      deleteMany: jest.Mock;
+    };
+    tenant: { findUnique: jest.Mock; delete: jest.Mock; update: jest.Mock };
+    user: { findUnique: jest.Mock; delete: jest.Mock };
+    tenantUser: {
+      findUnique: jest.Mock;
+      findMany: jest.Mock;
+      count: jest.Mock;
+      delete: jest.Mock;
+      deleteMany: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    userSession: {
+      findMany: jest.Mock;
+      count: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    role: { findMany: jest.Mock; deleteMany: jest.Mock };
+    rolePermission: { deleteMany: jest.Mock };
+    department: { deleteMany: jest.Mock };
+    aiConversation: { findMany: jest.Mock; deleteMany: jest.Mock };
+    aiMessage: { deleteMany: jest.Mock };
+    tenantAiConfig: { deleteMany: jest.Mock };
+    documentChunk: { findMany: jest.Mock; deleteMany: jest.Mock };
+    document: { findMany: jest.Mock; deleteMany: jest.Mock };
+    product: { findMany: jest.Mock; deleteMany: jest.Mock };
+    revenueTarget: { findMany: jest.Mock; deleteMany: jest.Mock };
+    company: { findMany: jest.Mock; deleteMany: jest.Mock };
+    invitation: { findMany: jest.Mock; deleteMany: jest.Mock };
+    notification: { deleteMany: jest.Mock };
+    attachment: { deleteMany: jest.Mock };
+    note: { deleteMany: jest.Mock };
+    timelineEvent: { deleteMany: jest.Mock };
+    lead: { deleteMany: jest.Mock };
+    customer: { deleteMany: jest.Mock };
+    deal: { deleteMany: jest.Mock };
+    task: { deleteMany: jest.Mock };
+    meeting: { deleteMany: jest.Mock };
+    quotation: { deleteMany: jest.Mock };
+    invoice: { deleteMany: jest.Mock };
+    invoiceCounter: { deleteMany: jest.Mock };
+    withTenantContext: jest.Mock;
+    $executeRawUnsafe: jest.Mock;
+  };
   let mfaService: MfaService;
-  let sessionsService: SessionsService;
   let authService: AuthService;
   let platformOrgsService: PlatformOrganizationsService;
 
@@ -19,7 +70,7 @@ describe('P0 AuditLog Immutability & Tamper-Resistance Security Suite', () => {
       auditLog: {
         create: jest
           .fn()
-          .mockImplementation((args) =>
+          .mockImplementation((args: { data: Record<string, unknown> }) =>
             Promise.resolve({ id: 'audit-1', ...args.data }),
           ),
         findMany: jest.fn().mockResolvedValue([]),
@@ -111,14 +162,20 @@ describe('P0 AuditLog Immutability & Tamper-Resistance Security Suite', () => {
       invoiceCounter: { deleteMany: jest.fn() },
       withTenantContext: jest
         .fn()
-        .mockImplementation((ctx, cb) => cb(mockPrisma)),
+        .mockImplementation(
+          (_ctx: unknown, cb: (tx: typeof mockPrisma) => unknown) =>
+            cb(mockPrisma),
+        ),
       $executeRawUnsafe: jest.fn().mockResolvedValue(1),
     };
 
-    mfaService = new MfaService(mockPrisma);
-    sessionsService = new SessionsService(mockPrisma);
-    authService = new AuthService(mockPrisma, {} as any);
-    platformOrgsService = new PlatformOrganizationsService(mockPrisma);
+    const prismaService = mockPrisma as unknown as PrismaService;
+    mfaService = new MfaService(prismaService);
+    authService = new AuthService(
+      prismaService,
+      {} as unknown as ConstructorParameters<typeof AuthService>[1],
+    );
+    platformOrgsService = new PlatformOrganizationsService(prismaService);
   });
 
   describe('1. Database Migration & Immutability Trigger Validation', () => {
@@ -193,7 +250,7 @@ describe('P0 AuditLog Immutability & Tamper-Resistance Security Suite', () => {
           data: expect.objectContaining({
             action: 'ORGANIZATION_DELETED',
             tenantId: 'tenant-1',
-          }),
+          }) as unknown,
         }),
       );
       expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(
@@ -201,7 +258,7 @@ describe('P0 AuditLog Immutability & Tamper-Resistance Security Suite', () => {
           data: expect.objectContaining({
             action: 'USER_ACCOUNT_DELETED',
             tenantId: 'tenant-1',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -229,7 +286,7 @@ describe('P0 AuditLog Immutability & Tamper-Resistance Security Suite', () => {
             action: 'ORGANIZATION_DELETED',
             module: 'SuperAdmin',
             userId: 'super-admin-usr',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -269,14 +326,19 @@ describe('P0 AuditLog Immutability & Tamper-Resistance Security Suite', () => {
           data: expect.objectContaining({
             action: 'MFA_VERIFIED',
             userId: 'usr-1',
-          }),
+          }) as unknown,
         }),
       );
     });
 
     it('rejects invalid MFA audit event types', async () => {
       await expect(
-        mfaService.recordAuditEvent('usr-1', 'FORGED_ADMIN_LOGIN' as any),
+        mfaService.recordAuditEvent(
+          'usr-1',
+          'FORGED_ADMIN_LOGIN' as unknown as Parameters<
+            MfaService['recordAuditEvent']
+          >[1],
+        ),
       ).rejects.toThrow(BadRequestException);
     });
   });
@@ -314,8 +376,9 @@ describe('P0 AuditLog Immutability & Tamper-Resistance Security Suite', () => {
       expect(sanitized.smtpPassword).toBeUndefined();
       expect(sanitized.redisAuth).toBeUndefined();
       expect(sanitized.apiKey).toBeUndefined();
-      expect(sanitized.nested.nestedSafe).toBe('ok');
-      expect(sanitized.nested.userPass).toBeUndefined();
+      const nested = sanitized.nested as Record<string, unknown>;
+      expect(nested.nestedSafe).toBe('ok');
+      expect(nested.userPass).toBeUndefined();
     });
 
     it('truncates oversized payloads to prevent database log flooding', () => {

@@ -37,23 +37,32 @@ type RateLimitRecord = {
 
 const store = new Map<string, RateLimitRecord>();
 
-const redisUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.REDIS_URL;
-const redisToken =
-  process.env.UPSTASH_REDIS_REST_TOKEN || process.env.REDIS_TOKEN;
-let redisClient =
-  redisUrl && redisToken
-    ? new Redis({ url: redisUrl, token: redisToken })
-    : null;
+function isValidHttpUrl(url: string | undefined): url is string {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function createUpstashRedisClient(): Redis | null {
+  const restUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const restToken =
+    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.REDIS_TOKEN;
+  if (isValidHttpUrl(restUrl) && restToken) {
+    return new Redis({ url: restUrl, token: restToken });
+  }
+  return null;
+}
+
+let redisClient: Redis | null = createUpstashRedisClient();
 
 export function getSharedRedisClient(): Redis | null {
   if (redisClient) return redisClient;
-  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.REDIS_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.REDIS_TOKEN;
-  if (url && token) {
-    redisClient = new Redis({ url, token });
-    return redisClient;
-  }
-  return null;
+  redisClient = createUpstashRedisClient();
+  return redisClient;
 }
 
 const ratelimiters = new Map<string, Ratelimit>();
@@ -101,15 +110,15 @@ export async function checkRateLimit(
   return { allowed: true, resetTime: record.resetTime };
 }
 
-export async function incrementRateLimit(
+export function incrementRateLimit(
   identifier: string,
   config: RateLimitConfig,
-) {
+): Promise<void> {
   if (redisClient) {
     // Note: When redisClient is active, checkRateLimit already atomically
     // evaluated and consumed the rate limit token via ratelimit.limit(identifier).
     // Calling limit() a second time consumes 2 quota units and adds a duplicate network roundtrip.
-    return;
+    return Promise.resolve();
   }
 
   const now = Date.now();
@@ -120,6 +129,7 @@ export async function incrementRateLimit(
   } else {
     store.set(identifier, { count: 1, resetTime: now + config.windowMs });
   }
+  return Promise.resolve();
 }
 
 export function resetRateLimit(identifier: string) {
@@ -128,19 +138,24 @@ export function resetRateLimit(identifier: string) {
   }
 }
 
-export function getClientIp(req: FastifyRequest | any): string {
+export function getClientIp(
+  req: Pick<FastifyRequest, 'headers'> & {
+    ip?: string;
+    socket?: { remoteAddress?: string };
+  },
+): string {
   const forwarded = req.headers?.['x-forwarded-for'];
   const realIp = req.headers?.['x-real-ip'];
 
   if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0]?.trim();
-  } else if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0].split(',')[0]?.trim();
+    return forwarded.split(',')[0]?.trim() || 'unknown';
+  } else if (Array.isArray(forwarded) && typeof forwarded[0] === 'string') {
+    return forwarded[0].split(',')[0]?.trim() || 'unknown';
   }
 
   if (typeof realIp === 'string') {
     return realIp;
-  } else if (Array.isArray(realIp) && realIp.length > 0) {
+  } else if (Array.isArray(realIp) && typeof realIp[0] === 'string') {
     return realIp[0];
   }
 

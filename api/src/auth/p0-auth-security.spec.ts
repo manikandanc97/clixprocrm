@@ -4,6 +4,14 @@ import {
   HttpStatus,
   UnauthorizedException,
 } from '@nestjs/common';
+import type { PrismaService } from '../prisma/prisma.service';
+import type { TenantContextService } from '../common/context/tenant-context.service';
+import type { AuthService } from './auth.service';
+import type { SessionsService } from './sessions.service';
+import type {
+  AuthenticatedRequest,
+  PublicRequest,
+} from '../common/types/request.types';
 import { resetRateLimit } from '../common/utils/rate-limit.util';
 import { AuthController } from './auth.controller';
 import { invalidateGetMeCache } from './auth.service';
@@ -12,24 +20,35 @@ import { TenantGuard, invalidateUserTenantCache } from './tenant.guard';
 
 describe('P0 Authentication & Session Security Tests', () => {
   let tenantGuard: TenantGuard;
-  let mockPrisma: any;
-  let mockTenantContext: any;
-  let mockAuthService: any;
+  let mockPrisma: {
+    withTenantContext: jest.Mock;
+    tenant: { findFirst: jest.Mock };
+  };
+  let mockTenantContext: { setContext: jest.Mock };
+  let mockAuthService: {
+    getMe: jest.Mock;
+    updateMe: jest.Mock;
+    uploadAvatar: jest.Mock;
+    register: jest.Mock;
+    deleteAccount: jest.Mock;
+  };
   let authController: AuthController;
 
   beforeEach(() => {
     mockPrisma = {
-      withTenantContext: jest.fn(async (ctx, cb) => {
-        const tx = {
-          user: {
-            findUnique: jest.fn(),
-          },
-          tenant: {
-            findFirst: jest.fn(),
-          },
-        };
-        return cb(tx);
-      }),
+      withTenantContext: jest.fn(
+        (_ctx: unknown, cb: (tx: unknown) => Promise<unknown>) => {
+          const tx = {
+            user: {
+              findUnique: jest.fn(),
+            },
+            tenant: {
+              findFirst: jest.fn(),
+            },
+          };
+          return cb(tx);
+        },
+      ),
       tenant: {
         findFirst: jest.fn(),
       },
@@ -47,8 +66,14 @@ describe('P0 Authentication & Session Security Tests', () => {
       deleteAccount: jest.fn(),
     };
 
-    tenantGuard = new TenantGuard(mockPrisma, mockTenantContext);
-    authController = new AuthController(mockAuthService, {} as any);
+    tenantGuard = new TenantGuard(
+      mockPrisma as unknown as PrismaService,
+      mockTenantContext as unknown as TenantContextService,
+    );
+    authController = new AuthController(
+      mockAuthService as unknown as AuthService,
+      {} as unknown as SessionsService,
+    );
 
     // Clear caches and rate-limit stores
     invalidateTokenUserCache();
@@ -62,10 +87,10 @@ describe('P0 Authentication & Session Security Tests', () => {
 
   describe('1. TenantGuard Inactive / Suspended User Blocking (P0 Critical)', () => {
     function createMockContext(
-      user: any,
+      user: unknown,
       headers: Record<string, string> = {},
     ): ExecutionContext {
-      const request: any = {
+      const request: Record<string, unknown> = {
         user,
         headers,
       };
@@ -73,70 +98,76 @@ describe('P0 Authentication & Session Security Tests', () => {
         switchToHttp: () => ({
           getRequest: () => request,
         }),
-      } as any;
+      } as unknown as ExecutionContext;
     }
 
     it('should ALLOW active user with active membership', async () => {
       const user = { id: 'usr-1', email: 'active@example.com' };
       const context = createMockContext(user, { 'x-tenant-id': 'tenant-1' });
 
-      mockPrisma.withTenantContext = jest.fn(async (ctx, cb) => {
-        return cb({
-          user: {
-            findUnique: jest.fn().mockResolvedValue({
-              id: 'usr-1',
-              status: 'ACTIVE',
-              isSuperAdmin: false,
-              memberships: [
-                {
-                  tenantId: 'tenant-1',
-                  status: 'ACTIVE',
-                  role: {
-                    name: 'EMPLOYEE',
-                    permissions: [{ module: 'DEALS', hasAccess: true }],
-                  },
-                  tenant: {
-                    id: 'tenant-1',
-                    name: 'Acme Corp',
+      mockPrisma.withTenantContext = jest.fn(
+        (_ctx: unknown, cb: (tx: unknown) => Promise<unknown>) => {
+          return cb({
+            user: {
+              findUnique: jest.fn().mockResolvedValue({
+                id: 'usr-1',
+                status: 'ACTIVE',
+                isSuperAdmin: false,
+                memberships: [
+                  {
+                    tenantId: 'tenant-1',
                     status: 'ACTIVE',
+                    role: {
+                      name: 'EMPLOYEE',
+                      permissions: [{ module: 'DEALS', hasAccess: true }],
+                    },
+                    tenant: {
+                      id: 'tenant-1',
+                      name: 'Acme Corp',
+                      status: 'ACTIVE',
+                    },
                   },
-                },
-              ],
-            }),
-          },
-        });
-      });
+                ],
+              }),
+            },
+          });
+        },
+      );
 
       const result = await tenantGuard.canActivate(context);
       expect(result).toBe(true);
-      const req = context.switchToHttp().getRequest();
+      const req = context
+        .switchToHttp()
+        .getRequest<{ tenantId?: string; userRole?: { name?: string } }>();
       expect(req.tenantId).toBe('tenant-1');
-      expect(req.userRole.name).toBe('EMPLOYEE');
+      expect(req.userRole?.name).toBe('EMPLOYEE');
     });
 
     it('should REJECT user when root User.status is INACTIVE, even if membership is active', async () => {
       const user = { id: 'usr-inactive', email: 'inactive@example.com' };
       const context = createMockContext(user, { 'x-tenant-id': 'tenant-1' });
 
-      mockPrisma.withTenantContext = jest.fn(async (ctx, cb) => {
-        return cb({
-          user: {
-            findUnique: jest.fn().mockResolvedValue({
-              id: 'usr-inactive',
-              status: 'INACTIVE', // Root user is inactive!
-              isSuperAdmin: false,
-              memberships: [
-                {
-                  tenantId: 'tenant-1',
-                  status: 'ACTIVE',
-                  role: { name: 'EMPLOYEE', permissions: [] },
-                  tenant: { id: 'tenant-1', status: 'ACTIVE' },
-                },
-              ],
-            }),
-          },
-        });
-      });
+      mockPrisma.withTenantContext = jest.fn(
+        (_ctx: unknown, cb: (tx: unknown) => Promise<unknown>) => {
+          return cb({
+            user: {
+              findUnique: jest.fn().mockResolvedValue({
+                id: 'usr-inactive',
+                status: 'INACTIVE', // Root user is inactive!
+                isSuperAdmin: false,
+                memberships: [
+                  {
+                    tenantId: 'tenant-1',
+                    status: 'ACTIVE',
+                    role: { name: 'EMPLOYEE', permissions: [] },
+                    tenant: { id: 'tenant-1', status: 'ACTIVE' },
+                  },
+                ],
+              }),
+            },
+          });
+        },
+      );
 
       await expect(tenantGuard.canActivate(context)).rejects.toThrow(
         new UnauthorizedException('User account is deactivated or suspended'),
@@ -147,25 +178,27 @@ describe('P0 Authentication & Session Security Tests', () => {
       const user = { id: 'usr-suspended', email: 'suspended@example.com' };
       const context = createMockContext(user, { 'x-tenant-id': 'tenant-1' });
 
-      mockPrisma.withTenantContext = jest.fn(async (ctx, cb) => {
-        return cb({
-          user: {
-            findUnique: jest.fn().mockResolvedValue({
-              id: 'usr-suspended',
-              status: 'SUSPENDED', // Root user is suspended!
-              isSuperAdmin: false,
-              memberships: [
-                {
-                  tenantId: 'tenant-1',
-                  status: 'ACTIVE',
-                  role: { name: 'EMPLOYEE', permissions: [] },
-                  tenant: { id: 'tenant-1', status: 'ACTIVE' },
-                },
-              ],
-            }),
-          },
-        });
-      });
+      mockPrisma.withTenantContext = jest.fn(
+        (_ctx: unknown, cb: (tx: unknown) => Promise<unknown>) => {
+          return cb({
+            user: {
+              findUnique: jest.fn().mockResolvedValue({
+                id: 'usr-suspended',
+                status: 'SUSPENDED', // Root user is suspended!
+                isSuperAdmin: false,
+                memberships: [
+                  {
+                    tenantId: 'tenant-1',
+                    status: 'ACTIVE',
+                    role: { name: 'EMPLOYEE', permissions: [] },
+                    tenant: { id: 'tenant-1', status: 'ACTIVE' },
+                  },
+                ],
+              }),
+            },
+          });
+        },
+      );
 
       await expect(tenantGuard.canActivate(context)).rejects.toThrow(
         new UnauthorizedException('User account is deactivated or suspended'),
@@ -176,18 +209,20 @@ describe('P0 Authentication & Session Security Tests', () => {
       const user = { id: 'super-admin-inactive', email: 'super@example.com' };
       const context = createMockContext(user, {});
 
-      mockPrisma.withTenantContext = jest.fn(async (ctx, cb) => {
-        return cb({
-          user: {
-            findUnique: jest.fn().mockResolvedValue({
-              id: 'super-admin-inactive',
-              status: 'INACTIVE',
-              isSuperAdmin: true,
-              memberships: [],
-            }),
-          },
-        });
-      });
+      mockPrisma.withTenantContext = jest.fn(
+        (_ctx: unknown, cb: (tx: unknown) => Promise<unknown>) => {
+          return cb({
+            user: {
+              findUnique: jest.fn().mockResolvedValue({
+                id: 'super-admin-inactive',
+                status: 'INACTIVE',
+                isSuperAdmin: true,
+                memberships: [],
+              }),
+            },
+          });
+        },
+      );
 
       await expect(tenantGuard.canActivate(context)).rejects.toThrow(
         new UnauthorizedException('User account is deactivated or suspended'),
@@ -217,7 +252,7 @@ describe('P0 Authentication & Session Security Tests', () => {
       const req = {
         headers: { 'x-forwarded-for': '192.168.1.10' },
         ip: '192.168.1.10',
-      };
+      } as Partial<PublicRequest> as PublicRequest;
       const body = { email: 'ratelimit@example.com' };
       const testIdentifier = 'auth:login:192.168.1.10:ratelimit@example.com';
       resetRateLimit(testIdentifier);
@@ -235,9 +270,12 @@ describe('P0 Authentication & Session Security Tests', () => {
 
       try {
         await authController.loginRateLimit(req, body);
-      } catch (err: any) {
-        expect(err.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
-        expect(err.getResponse().error).toBe('Too Many Requests');
+      } catch (err: unknown) {
+        const httpErr = err as HttpException;
+        expect(httpErr.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+        expect((httpErr.getResponse() as { error: string }).error).toBe(
+          'Too Many Requests',
+        );
       }
 
       resetRateLimit(testIdentifier);
@@ -247,16 +285,16 @@ describe('P0 Authentication & Session Security Tests', () => {
       const req = {
         headers: { 'x-forwarded-for': '192.168.1.20' },
         ip: '192.168.1.20',
-      };
+      } as Partial<PublicRequest> as PublicRequest;
       const testIdentifier = 'auth:register:192.168.1.20';
       resetRateLimit(testIdentifier);
 
       for (let i = 0; i < 5; i++) {
-        const res = await authController.registerRateLimit(req, {});
+        const res = await authController.registerRateLimit(req);
         expect(res.success).toBe(true);
       }
 
-      await expect(authController.registerRateLimit(req, {})).rejects.toThrow(
+      await expect(authController.registerRateLimit(req)).rejects.toThrow(
         HttpException,
       );
 
@@ -267,7 +305,7 @@ describe('P0 Authentication & Session Security Tests', () => {
       const req = {
         headers: { 'x-forwarded-for': '192.168.1.30' },
         ip: '192.168.1.30',
-      };
+      } as Partial<PublicRequest> as PublicRequest;
       const body = { email: 'forgot@example.com' };
       const testIdentifier =
         'auth:forgot-password:192.168.1.30:forgot@example.com';
@@ -289,18 +327,18 @@ describe('P0 Authentication & Session Security Tests', () => {
       const req = {
         headers: { 'x-forwarded-for': '192.168.1.40' },
         ip: '192.168.1.40',
-      };
+      } as Partial<PublicRequest> as PublicRequest;
       const testIdentifier = 'auth:reset-password:192.168.1.40';
       resetRateLimit(testIdentifier);
 
       for (let i = 0; i < 5; i++) {
-        const res = await authController.resetPasswordRateLimit(req, {});
+        const res = await authController.resetPasswordRateLimit(req);
         expect(res.success).toBe(true);
       }
 
-      await expect(
-        authController.resetPasswordRateLimit(req, {}),
-      ).rejects.toThrow(HttpException);
+      await expect(authController.resetPasswordRateLimit(req)).rejects.toThrow(
+        HttpException,
+      );
 
       resetRateLimit(testIdentifier);
     });
@@ -309,8 +347,15 @@ describe('P0 Authentication & Session Security Tests', () => {
   describe('4. Logout Invalidation Endpoint (P0 Critical)', () => {
     it('should clear caches upon logout', async () => {
       const req = {
-        user: { id: 'usr-logout-1', email: 'logout@example.com' },
-      };
+        user: {
+          id: 'usr-logout-1',
+          email: 'logout@example.com',
+          app_metadata: {},
+          user_metadata: {},
+          aud: 'authenticated',
+          created_at: '',
+        },
+      } as AuthenticatedRequest;
 
       const res = await authController.logout(req);
       expect(res.success).toBe(true);

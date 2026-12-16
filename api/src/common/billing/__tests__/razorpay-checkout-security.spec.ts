@@ -6,10 +6,32 @@ import { BillingGatewayService } from '../billing-gateway.service';
 
 describe('Razorpay Checkout Security & Tampering Resistance Suite', () => {
   let service: SubscriptionEntitlementService;
-  let prismaMock: any;
-  let billingGatewayMock: any;
-
-  const mockSecret = 'rzp_test_secret_secure_key_123';
+  let prismaMock: {
+    tenant: { findUnique: jest.Mock; update: jest.Mock };
+    tenantUser: { count: jest.Mock };
+    customer: { count: jest.Mock };
+    lead: { count: jest.Mock };
+    task: { count: jest.Mock };
+    deal: { count: jest.Mock };
+    attachment: { aggregate: jest.Mock };
+    platformSubscription: {
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    platformInvoice: { count: jest.Mock; create: jest.Mock };
+    platformPayment: {
+      count: jest.Mock;
+      findFirst: jest.Mock;
+      create: jest.Mock;
+    };
+    auditLog: { create: jest.Mock };
+    $transaction: jest.Mock;
+  };
+  let billingGatewayMock: {
+    createCheckoutOrder: jest.Mock;
+    verifyPaymentSignature: jest.Mock;
+  };
 
   beforeEach(async () => {
     prismaMock = {
@@ -56,7 +78,9 @@ describe('Razorpay Checkout Security & Tampering Resistance Suite', () => {
       auditLog: {
         create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
       },
-      $transaction: jest.fn(async (cb) => cb(prismaMock)),
+      $transaction: jest.fn((cb: (tx: typeof prismaMock) => unknown) =>
+        cb(prismaMock),
+      ),
     };
 
     billingGatewayMock = {
@@ -116,7 +140,7 @@ describe('Razorpay Checkout Security & Tampering Resistance Suite', () => {
             planId: 'growth',
             status: 'ACTIVE',
             seats: 5,
-          }),
+          }) as unknown,
         }),
       );
 
@@ -126,7 +150,7 @@ describe('Razorpay Checkout Security & Tampering Resistance Suite', () => {
             tenantId: 'tenant-123',
             status: 'PAID',
             paymentStatus: 'PAID',
-          }),
+          }) as unknown,
         }),
       );
 
@@ -136,7 +160,7 @@ describe('Razorpay Checkout Security & Tampering Resistance Suite', () => {
           data: expect.objectContaining({
             plan: 'growth',
             subscriptionStatus: 'ACTIVE',
-          }),
+          }) as unknown,
         }),
       );
 
@@ -185,14 +209,14 @@ describe('Razorpay Checkout Security & Tampering Resistance Suite', () => {
       });
 
       billingGatewayMock.createCheckoutOrder.mockImplementation(
-        async (params: any) => {
-          return {
+        (params: { amountInMinorUnits: number; currency: string }) => {
+          return Promise.resolve({
             provider: 'RAZORPAY',
             orderId: 'order_test_server_price',
             amount: params.amountInMinorUnits,
             currency: params.currency,
             keyId: 'rzp_test_key',
-          };
+          });
         },
       );
 

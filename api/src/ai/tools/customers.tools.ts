@@ -1,7 +1,9 @@
+import { CustomerStatus, Prisma } from '@prisma/client';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { PERMISSION_MODULES } from '../../common/role-permissions.constants';
+import { getErrorMessage } from '../../common/types/error.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiSecurityService, UserSecurityContext } from '../ai-security.service';
 
@@ -22,7 +24,7 @@ export function buildCustomersTools(
     getCustomers: tool({
       description:
         'Get a list of customers visible to the user. Optionally filter by status.',
-      parameters: z.object({
+      inputSchema: z.object({
         limit: z
           .number()
           .optional()
@@ -81,8 +83,10 @@ export function buildCustomersTools(
             aiSecurityService.getCustomersVisibilityFilter(userContext);
 
           // Note: search on encrypted fields must be done post-decryption
-          const whereClause: any = { ...visibilityFilter };
-          if (status) whereClause.status = status;
+          const whereClause: Prisma.CustomerWhereInput = {
+            ...visibilityFilter,
+          };
+          if (status) whereClause.status = status as CustomerStatus;
 
           const customers = await prisma.withTenantContext(
             { tenantId: userContext.tenantId },
@@ -138,16 +142,17 @@ export function buildCustomersTools(
           );
 
           return filtered;
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
-          return { error: 'Failed to fetch customers.', details: e.message };
+          return { error: 'Failed to fetch customers.', details: message };
         }
       },
-    } as any),
+    }),
   };
 }

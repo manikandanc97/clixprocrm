@@ -1,72 +1,111 @@
+import type { PrismaService } from '../prisma/prisma.service';
 import { AuditLoggerService } from '../common/audit/audit-logger.service';
 import { SecurityIncidentsService } from '../super-admin/services/security-incidents.service';
 
+interface MockIncidentRecord {
+  id: string;
+  severity?: string;
+  status?: string;
+  createdAt: Date;
+  [key: string]: unknown;
+}
+
 describe('P4 Security Incidents Management Suite', () => {
   let incidentsService: SecurityIncidentsService;
-  let mockPrisma: any;
   let auditLogger: AuditLoggerService;
-  let mockIntegrityMonitor: any;
 
-  let storedIncidents: any[] = [];
-  let storedLogs: any[] = [];
+  let storedIncidents: MockIncidentRecord[] = [];
+  let storedLogs: Array<Record<string, unknown>> = [];
 
   beforeEach(() => {
     storedIncidents = [];
     storedLogs = [];
 
-    mockPrisma = {
+    const mockPrisma = {
       $executeRawUnsafe: jest.fn().mockResolvedValue(1),
-      $transaction: jest.fn().mockImplementation((cb) => cb(mockPrisma)),
+      $transaction: jest.fn(),
       auditLog: {
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
-        create: jest.fn().mockImplementation(({ data }) => {
-          storedLogs.push(data);
-          return Promise.resolve(data);
-        }),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: Record<string, unknown> }) => {
+            storedLogs.push(data);
+            return Promise.resolve(data);
+          }),
       },
       auditArchiveOutbox: {
         create: jest.fn().mockResolvedValue({}),
       },
       securityIncident: {
-        create: jest.fn().mockImplementation(({ data }) => {
-          const record = {
-            id: `inc-${storedIncidents.length + 1}`,
-            ...data,
-            createdAt: new Date(),
-          };
-          storedIncidents.push(record);
-          return Promise.resolve(record);
-        }),
-        findMany: jest.fn().mockImplementation(({ where }) => {
-          let items = storedIncidents;
-          if (where?.severity)
-            items = items.filter((i) => i.severity === where.severity);
-          if (where?.status)
-            items = items.filter((i) => i.status === where.status);
-          return Promise.resolve(items);
-        }),
-        findUnique: jest.fn().mockImplementation(({ where }) => {
-          return Promise.resolve(
-            storedIncidents.find((i) => i.id === where.id) || null,
-          );
-        }),
-        count: jest.fn().mockImplementation(({ where }) => {
-          let items = storedIncidents;
-          if (where?.severity)
-            items = items.filter((i) => i.severity === where.severity);
-          if (where?.status?.in)
-            items = items.filter((i) => where.status.in.includes(i.status));
-          return Promise.resolve(items.length);
-        }),
-        update: jest.fn().mockImplementation(({ where, data }) => {
-          const idx = storedIncidents.findIndex((i) => i.id === where.id);
-          if (idx !== -1) {
-            storedIncidents[idx] = { ...storedIncidents[idx], ...data };
-            return Promise.resolve(storedIncidents[idx]);
-          }
-          return Promise.resolve(null);
-        }),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: Record<string, unknown> }) => {
+            const record: MockIncidentRecord = {
+              id: `inc-${storedIncidents.length + 1}`,
+              ...data,
+              createdAt: new Date(),
+            };
+            storedIncidents.push(record);
+            return Promise.resolve(record);
+          }),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            ({ where }: { where?: { severity?: string; status?: string } }) => {
+              let items = storedIncidents;
+              if (where?.severity)
+                items = items.filter((i) => i.severity === where.severity);
+              if (where?.status)
+                items = items.filter((i) => i.status === where.status);
+              return Promise.resolve(items);
+            },
+          ),
+        findUnique: jest
+          .fn()
+          .mockImplementation(({ where }: { where: { id: string } }) => {
+            return Promise.resolve(
+              storedIncidents.find((i) => i.id === where.id) || null,
+            );
+          }),
+        count: jest
+          .fn()
+          .mockImplementation(
+            ({
+              where,
+            }: {
+              where?: { severity?: string; status?: { in?: string[] } };
+            }) => {
+              let items = storedIncidents;
+              if (where?.severity)
+                items = items.filter((i) => i.severity === where.severity);
+              if (where?.status?.in)
+                items = items.filter(
+                  (i) =>
+                    i.status !== undefined &&
+                    where.status!.in!.includes(i.status),
+                );
+              return Promise.resolve(items.length);
+            },
+          ),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({
+              where,
+              data,
+            }: {
+              where: { id: string };
+              data: Record<string, unknown>;
+            }) => {
+              const idx = storedIncidents.findIndex((i) => i.id === where.id);
+              if (idx !== -1) {
+                storedIncidents[idx] = { ...storedIncidents[idx], ...data };
+                return Promise.resolve(storedIncidents[idx]);
+              }
+              return Promise.resolve(null);
+            },
+          ),
       },
       user: {
         count: jest.fn().mockResolvedValue(0),
@@ -80,17 +119,14 @@ describe('P4 Security Incidents Management Suite', () => {
           .mockResolvedValue({ id: 'global', emergencyMode: false }),
       },
     };
+    mockPrisma.$transaction.mockImplementation(
+      (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+    );
 
-    auditLogger = new AuditLoggerService(mockPrisma);
-    mockIntegrityMonitor = {
-      getSystemStatus: jest.fn().mockResolvedValue({
-        status: 'HEALTHY',
-        checkedRecords: 100,
-        archiveCoveragePercent: 100,
-      }),
-    };
+    const prismaService = mockPrisma as unknown as PrismaService;
+    auditLogger = new AuditLoggerService(prismaService);
 
-    incidentsService = new SecurityIncidentsService(mockPrisma, auditLogger);
+    incidentsService = new SecurityIncidentsService(prismaService, auditLogger);
   });
 
   describe('1. Incident Creation & Numbering', () => {

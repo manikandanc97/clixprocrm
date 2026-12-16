@@ -79,8 +79,7 @@ export async function handlePasswordChangedHelper(params: {
       },
     });
   } catch (auditErr: unknown) {
-    const msg =
-      auditErr instanceof Error ? auditErr.message : String(auditErr);
+    const msg = auditErr instanceof Error ? auditErr.message : String(auditErr);
     logger.warn(`Failed to write PASSWORD_CHANGED audit log: ${msg}`);
   }
 
@@ -121,11 +120,8 @@ export async function handlePasswordResetHelper(params: {
       },
     });
   } catch (auditErr: unknown) {
-    const msg =
-      auditErr instanceof Error ? auditErr.message : String(auditErr);
-    logger.warn(
-      `Failed to write PASSWORD_RESET_COMPLETED audit log: ${msg}`,
-    );
+    const msg = auditErr instanceof Error ? auditErr.message : String(auditErr);
+    logger.warn(`Failed to write PASSWORD_RESET_COMPLETED audit log: ${msg}`);
   }
 
   return {

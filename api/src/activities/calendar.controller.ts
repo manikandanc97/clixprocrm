@@ -13,6 +13,7 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { SupabaseAuthGuard } from '../auth/supabase.guard';
 import { TenantGuard } from '../auth/tenant.guard';
+import type { TenantRequest } from '../common/types/request.types';
 import { CalendarService } from './services/calendar.service';
 import { MeetingsService } from './services/meetings.service';
 
@@ -27,7 +28,7 @@ export class CalendarController {
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES', 'EMPLOYEE')
   async getCalendarEvents(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Query('start') start: string,
     @Query('end') end: string,
   ) {
@@ -48,7 +49,22 @@ export class CalendarController {
 
   @Post()
   @Roles('ADMIN', 'MANAGER', 'SALES', 'EMPLOYEE')
-  async createCalendarEvent(@Req() req: any, @Body() body: any) {
+  async createCalendarEvent(
+    @Req() req: TenantRequest,
+    @Body()
+    body: {
+      title?: string;
+      description?: string;
+      startTime?: string;
+      endTime?: string;
+      type?: string;
+      isAllDay?: boolean;
+      assignedToId?: string;
+      relatedLeadId?: string | null;
+      location?: string;
+      isOnline?: boolean;
+    },
+  ) {
     const { title, startTime, endTime } = body;
     if (!title || !startTime || !endTime) {
       throw new HttpException(
@@ -56,6 +72,8 @@ export class CalendarController {
         HttpStatus.BAD_REQUEST,
       );
     }
+
+    const userId = req.user.sub || req.user.id || '';
 
     // Reuse MeetingsService for meeting creation per the requirement
     const meetingData = {
@@ -65,8 +83,8 @@ export class CalendarController {
       endTime,
       type: body.type || 'MEETING',
       isAllDay: body.isAllDay || false,
-      assignedToId: body.assignedToId || req.user.sub,
-      leadId: body.relatedLeadId || null,
+      assignedToId: body.assignedToId || userId,
+      leadId: body.relatedLeadId ?? undefined,
       location: body.location,
       isOnline: body.isOnline || false,
       status: 'SCHEDULED',
@@ -74,7 +92,7 @@ export class CalendarController {
 
     const data = await this.meetingsService.createMeeting(
       req.tenantId,
-      req.user.sub,
+      userId,
       meetingData,
     );
     return data;

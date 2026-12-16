@@ -17,6 +17,7 @@ import { RequireAal } from '../../auth/aal.decorator';
 import { AalGuard } from '../../auth/aal.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
+import type { SuperAdminRequest } from '../../common/types/request.types';
 import { QUEUE_NAMES, QueueName } from '../../queue/queue.constants';
 import { QueueMetricsService } from '../../queue/services/queue-metrics.service';
 import { EmergencySecurityService } from '../services/emergency-security.service';
@@ -190,7 +191,7 @@ export class PlatformSecurityOperationsController {
    */
   @Post('alerts/detect')
   @HttpCode(HttpStatus.OK)
-  async runDetection(@Req() req: any) {
+  async runDetection(@Req() req: SuperAdminRequest) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.alertsService.runDetectionPass(actorId);
     return { success: true, data };
@@ -200,7 +201,10 @@ export class PlatformSecurityOperationsController {
    * Acknowledges an open security alert.
    */
   @Patch('alerts/:id/acknowledge')
-  async acknowledgeAlert(@Param('id') id: string, @Req() req: any) {
+  async acknowledgeAlert(
+    @Param('id') id: string,
+    @Req() req: SuperAdminRequest,
+  ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.alertsService.acknowledgeAlert(id, actorId);
     return { success: true, data };
@@ -214,7 +218,7 @@ export class PlatformSecurityOperationsController {
   async resolveAlert(
     @Param('id') id: string,
     @Body() body: { notes?: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.alertsService.resolveAlert(
@@ -230,7 +234,7 @@ export class PlatformSecurityOperationsController {
    */
   @Post('alerts/:id/escalate')
   @HttpCode(HttpStatus.CREATED)
-  async escalateAlert(@Param('id') id: string, @Req() req: any) {
+  async escalateAlert(@Param('id') id: string, @Req() req: SuperAdminRequest) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.alertsService.escalateAlertToIncident(id, actorId);
     return { success: true, data };
@@ -244,7 +248,7 @@ export class PlatformSecurityOperationsController {
   async forcePasswordReset(
     @Param('userId') userId: string,
     @Body() body: { reason: string },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const actorId = req.user?.id || 'SUPER_ADMIN';
     const data = await this.emergencyService.forcePasswordReset(

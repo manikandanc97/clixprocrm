@@ -150,7 +150,7 @@ export async function getPlatformBillingOverviewHelper<
     getBillingConfig,
   });
 
-  const [subscriptions, invoices, _payments, refunds, allTenants, config, dbPlans] =
+  const [subscriptions, invoices, , refunds, allTenants, config, dbPlans] =
     await Promise.all([
       prisma.platformSubscription.findMany({
         include: { tenant: { select: { id: true, name: true, plan: true } } },
@@ -319,11 +319,7 @@ export async function getPlatformBillingOverviewHelper<
     if (isOverdue) {
       overdueRevenue += bal;
       pendingInvoicesCount += 1;
-    } else if (
-      bal > 0 &&
-      inv.status !== 'CANCELLED' &&
-      inv.status !== 'VOID'
-    ) {
+    } else if (bal > 0 && inv.status !== 'CANCELLED' && inv.status !== 'VOID') {
       pendingRevenue += bal;
       pendingInvoicesCount += 1;
     }
@@ -353,7 +349,8 @@ export async function getPlatformBillingOverviewHelper<
       (s, inv) =>
         s +
         toNumber(
-          inv.paidAmount || (inv.paymentStatus === 'PAID' ? inv.totalAmount : 0),
+          inv.paidAmount ||
+            (inv.paymentStatus === 'PAID' ? inv.totalAmount : 0),
         ),
       0,
     );

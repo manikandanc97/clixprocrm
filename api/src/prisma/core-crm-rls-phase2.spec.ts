@@ -1,3 +1,4 @@
+import type { ConfigService } from '@nestjs/config';
 import { CalendarService } from '../activities/services/calendar.service';
 import { MeetingsService } from '../activities/services/meetings.service';
 import { TasksService } from '../activities/services/tasks.service';
@@ -34,7 +35,7 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
         }
         return '';
       }),
-    } as any;
+    } as unknown as ConfigService;
     enc = new EncryptionService(mockConfigService);
     enc.onModuleInit();
 
@@ -43,21 +44,24 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
     // Mock $transaction to record set_config calls and simulate tenant context
     jest
       .spyOn(prismaService, '$transaction')
-      .mockImplementation(async (callback: any) => {
+      .mockImplementation((callback: (tx: unknown) => Promise<unknown>) => {
         let currentTenant = '';
         let isSuperAdmin = 'false';
 
-        const mockTx: any = {
+        const mockTx = {
           $executeRaw: jest
             .fn()
             .mockImplementation(
-              (strings: TemplateStringsArray, ...values: any[]) => {
+              (
+                strings: TemplateStringsArray,
+                ...values: Array<string | undefined>
+              ) => {
                 const sql = strings.join('?');
                 if (sql.includes("set_config('app.current_tenant_id'")) {
-                  currentTenant = values[0];
+                  currentTenant = values[0] ?? '';
                 }
                 if (sql.includes("set_config('app.is_super_admin'")) {
-                  isSuperAdmin = values[0];
+                  isSuperAdmin = values[0] ?? 'false';
                   executedSqlConfigs.push({
                     tenant: currentTenant,
                     isSuperAdmin,
@@ -68,7 +72,7 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
             ),
           $queryRaw: jest.fn().mockResolvedValue([{ current: 1 }]),
           lead: {
-            findMany: jest.fn().mockImplementation(({ where }) => {
+            findMany: jest.fn().mockImplementation(() => {
               if (currentTenant !== 'tenant-a') return Promise.resolve([]);
               return Promise.resolve([
                 {
@@ -90,64 +94,83 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
               .mockImplementation(() =>
                 Promise.resolve(currentTenant === 'tenant-a' ? 1 : 0),
               ),
-            findUnique: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id || 'lead-1',
-                tenantId: 'tenant-a',
-                name: enc.encrypt('Lead 1'),
-                company: enc.encrypt('Acme Corp'),
-                email: enc.encrypt('lead1@acme.com'),
-                stage: 'NEW',
-                value: 1000,
-                customerId: null,
-                isConverted: false,
-              });
-            }),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'new-lead-id',
-                ...data,
-                tenantId: currentTenant,
+            findUnique: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id || 'lead-1',
+                  tenantId: 'tenant-a',
+                  name: enc.encrypt('Lead 1'),
+                  company: enc.encrypt('Acme Corp'),
+                  email: enc.encrypt('lead1@acme.com'),
+                  stage: 'NEW',
+                  value: 1000,
+                  customerId: null,
+                  isConverted: false,
+                });
               }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) => {
-              if (currentTenant !== 'tenant-a') {
-                return Promise.resolve(null);
-              }
-              return Promise.resolve({
-                id: where.id,
-                tenantId: currentTenant,
-                ...data,
-              });
-            }),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'new-lead-id',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) => {
+                  if (currentTenant !== 'tenant-a') {
+                    return Promise.resolve(null);
+                  }
+                  return Promise.resolve({
+                    id: where?.id,
+                    tenantId: currentTenant,
+                    ...data,
+                  });
+                },
+              ),
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
             aggregate: jest.fn().mockResolvedValue({ _sum: { value: 5000 } }),
           },
           customer: {
-            findFirst: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where?.id || 'cust-1',
-                name: enc.encrypt('Customer 1'),
-                company: enc.encrypt('Customer Corp'),
-                email: enc.encrypt('cust@corp.com'),
-                companyId: 'comp-1',
-                tenantId: 'tenant-a',
-              });
-            }),
-            findUnique: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where?.id || 'cust-1',
-                name: enc.encrypt('Customer 1'),
-                company: enc.encrypt('Customer Corp'),
-                email: enc.encrypt('cust@corp.com'),
-                companyId: 'comp-1',
-                tenantId: 'tenant-a',
-              });
-            }),
-            findMany: jest.fn().mockImplementation(({ where }) => {
+            findFirst: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id || 'cust-1',
+                  name: enc.encrypt('Customer 1'),
+                  company: enc.encrypt('Customer Corp'),
+                  email: enc.encrypt('cust@corp.com'),
+                  companyId: 'comp-1',
+                  tenantId: 'tenant-a',
+                });
+              }),
+            findUnique: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id || 'cust-1',
+                  name: enc.encrypt('Customer 1'),
+                  company: enc.encrypt('Customer Corp'),
+                  email: enc.encrypt('cust@corp.com'),
+                  companyId: 'comp-1',
+                  tenantId: 'tenant-a',
+                });
+              }),
+            findMany: jest.fn().mockImplementation(() => {
               if (currentTenant !== 'tenant-a') return Promise.resolve([]);
               return Promise.resolve([
                 {
@@ -166,25 +189,39 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
               .mockImplementation(() =>
                 Promise.resolve(currentTenant === 'tenant-a' ? 1 : 0),
               ),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'cust-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              });
-            }),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'cust-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) => {
+                  if (currentTenant !== 'tenant-a')
+                    return Promise.resolve(null);
+                  return Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  });
+                },
+              ),
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
           },
           deal: {
-            findMany: jest.fn().mockImplementation(({ where }) => {
+            findMany: jest.fn().mockImplementation(() => {
               if (currentTenant !== 'tenant-a') return Promise.resolve([]);
               return Promise.resolve([
                 {
@@ -199,205 +236,303 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
                 },
               ]);
             }),
-            findFirst: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id,
-                name: 'Deal 1',
-                tenantId: 'tenant-a',
-                stage: 'NEW',
-                value: 5000,
-              });
-            }),
-            findUnique: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id,
-                name: 'Deal 1',
-                tenantId: 'tenant-a',
-                stage: 'NEW',
-                value: 5000,
-              });
-            }),
+            findFirst: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id,
+                  name: 'Deal 1',
+                  tenantId: 'tenant-a',
+                  stage: 'NEW',
+                  value: 5000,
+                });
+              }),
+            findUnique: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id,
+                  name: 'Deal 1',
+                  tenantId: 'tenant-a',
+                  stage: 'NEW',
+                  value: 5000,
+                });
+              }),
             count: jest
               .fn()
               .mockImplementation(() =>
                 Promise.resolve(currentTenant === 'tenant-a' ? 1 : 0),
               ),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'deal-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              });
-            }),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'deal-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) => {
+                  if (currentTenant !== 'tenant-a')
+                    return Promise.resolve(null);
+                  return Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  });
+                },
+              ),
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
           },
           task: {
-            findUnique: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id,
-                title: 'Task 1',
-                tenantId: 'tenant-a',
-                assignedToId: 'user-1',
-                status: 'PENDING',
-                deletedAt: null,
-              });
-            }),
+            findUnique: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id,
+                  title: 'Task 1',
+                  tenantId: 'tenant-a',
+                  assignedToId: 'user-1',
+                  status: 'PENDING',
+                  deletedAt: null,
+                });
+              }),
             findFirst: jest.fn().mockResolvedValue(null),
             findMany: jest.fn().mockResolvedValue([]),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'task-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) =>
-              Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'task-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) =>
+                  Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
           },
           meeting: {
             findFirst: jest.fn().mockResolvedValue(null),
-            findUnique: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id,
-                title: 'Meeting 1',
-                tenantId: 'tenant-a',
-                ownerId: 'user-1',
-                assignedToId: 'user-1',
-                startTime: new Date(),
-                endTime: new Date(),
-                status: 'SCHEDULED',
-              });
-            }),
+            findUnique: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id,
+                  title: 'Meeting 1',
+                  tenantId: 'tenant-a',
+                  ownerId: 'user-1',
+                  assignedToId: 'user-1',
+                  startTime: new Date(),
+                  endTime: new Date(),
+                  status: 'SCHEDULED',
+                });
+              }),
             findMany: jest.fn().mockResolvedValue([]),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'mtg-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) =>
-              Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'mtg-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) =>
+                  Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
           },
           invoice: {
-            findFirst: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id,
-                tenantId: 'tenant-a',
-                invoiceNumber: 'INV-0001',
-                amount: 500,
-                status: 'DRAFT',
-              });
-            }),
+            findFirst: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id,
+                  tenantId: 'tenant-a',
+                  invoiceNumber: 'INV-0001',
+                  amount: 500,
+                  status: 'DRAFT',
+                });
+              }),
             findMany: jest.fn().mockResolvedValue([]),
             count: jest.fn().mockResolvedValue(0),
             groupBy: jest.fn().mockResolvedValue([]),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'inv-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) =>
-              Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'inv-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) =>
+                  Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
             delete: jest.fn().mockResolvedValue({ id: 'inv-1' }),
           },
           quotation: {
-            findFirst: jest.fn().mockImplementation(({ where }) => {
-              if (currentTenant !== 'tenant-a') return Promise.resolve(null);
-              return Promise.resolve({
-                id: where.id,
-                tenantId: 'tenant-a',
-                quoteNumber: 'QT-0001',
-                client: enc.encrypt('Client 1'),
-                notes: enc.encrypt('Notes'),
-                amount: 500,
-                status: 'DRAFT',
-              });
-            }),
+            findFirst: jest
+              .fn()
+              .mockImplementation(({ where }: { where?: { id?: string } }) => {
+                if (currentTenant !== 'tenant-a') return Promise.resolve(null);
+                return Promise.resolve({
+                  id: where?.id,
+                  tenantId: 'tenant-a',
+                  quoteNumber: 'QT-0001',
+                  client: enc.encrypt('Client 1'),
+                  notes: enc.encrypt('Notes'),
+                  amount: 500,
+                  status: 'DRAFT',
+                });
+              }),
             findMany: jest.fn().mockResolvedValue([]),
             count: jest.fn().mockResolvedValue(0),
             groupBy: jest.fn().mockResolvedValue([]),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'qt-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) =>
-              Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'qt-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) =>
+                  Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
           },
           revenueTarget: {
             findMany: jest.fn().mockResolvedValue([]),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'rt-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) =>
-              Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'rt-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) =>
+                  Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
             delete: jest.fn().mockResolvedValue({ id: 'rt-1' }),
           },
           role: {
             findMany: jest.fn().mockResolvedValue([]),
             findFirst: jest.fn().mockResolvedValue(null),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'role-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) =>
-              Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'role-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) =>
+                  Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
             delete: jest.fn().mockResolvedValue({ id: 'role-1' }),
           },
           rolePermission: {
@@ -407,20 +542,32 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
           department: {
             findMany: jest.fn().mockResolvedValue([]),
             findFirst: jest.fn().mockResolvedValue(null),
-            create: jest.fn().mockImplementation(({ data }) =>
-              Promise.resolve({
-                id: 'dept-1',
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
-            update: jest.fn().mockImplementation(({ where, data }) =>
-              Promise.resolve({
-                id: where.id,
-                ...data,
-                tenantId: currentTenant,
-              }),
-            ),
+            create: jest
+              .fn()
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({
+                    id: 'dept-1',
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
+            update: jest
+              .fn()
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) =>
+                  Promise.resolve({
+                    id: where?.id,
+                    ...data,
+                    tenantId: currentTenant,
+                  }),
+              ),
             delete: jest.fn().mockResolvedValue({ id: 'dept-1' }),
           },
           tenantAiConfig: {
@@ -448,13 +595,20 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
             count: jest.fn().mockResolvedValue(1),
             create: jest
               .fn()
-              .mockImplementation(({ data }) =>
-                Promise.resolve({ id: 'user-1', ...data }),
+              .mockImplementation(
+                ({ data }: { data?: Record<string, unknown> }) =>
+                  Promise.resolve({ id: 'user-1', ...data }),
               ),
             update: jest
               .fn()
-              .mockImplementation(({ where, data }) =>
-                Promise.resolve({ id: where.id, ...data }),
+              .mockImplementation(
+                ({
+                  where,
+                  data,
+                }: {
+                  where: { id?: string };
+                  data?: Record<string, unknown>;
+                }) => Promise.resolve({ id: where?.id, ...data }),
               ),
             delete: jest.fn().mockResolvedValue({ id: 'user-1' }),
           },
@@ -489,9 +643,9 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
           company: {
             findFirst: jest
               .fn()
-              .mockImplementation(({ where }) =>
+              .mockImplementation(({ where }: { where?: { id?: string } }) =>
                 where?.id && currentTenant === 'tenant-a'
-                  ? Promise.resolve({ id: where.id, tenantId: currentTenant })
+                  ? Promise.resolve({ id: where?.id, tenantId: currentTenant })
                   : Promise.resolve(null),
               ),
             create: jest.fn().mockResolvedValue({ id: 'comp-1' }),
@@ -513,7 +667,11 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
         return callback(mockTx);
       });
 
-    (prismaService as any).tenant = {
+    (
+      prismaService as unknown as {
+        tenant: { findUnique: jest.Mock };
+      }
+    ).tenant = {
       findUnique: jest
         .fn()
         .mockResolvedValue({ id: 'tenant-a', currency: 'INR' }),
@@ -623,7 +781,7 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
       const task = await tasksService.createTask('tenant-a', 'user-1', {
         title: 'Call Client',
         dueDate: new Date().toISOString(),
-      } as any);
+      } as unknown as Parameters<TasksService['createTask']>[2]);
       expect(task).toBeDefined();
       expect(executedSqlConfigs[executedSqlConfigs.length - 1].tenant).toBe(
         'tenant-a',
@@ -660,8 +818,8 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
     it('executes InvoicesService, QuotationsService, and RevenueService in tenant context', async () => {
       const invoicesService = new InvoicesService(
         prismaService,
-        {} as any,
-        {} as any,
+        {} as unknown as ConstructorParameters<typeof InvoicesService>[1],
+        {} as unknown as ConstructorParameters<typeof InvoicesService>[2],
       );
       const quotationsService = new QuotationsService(prismaService, enc);
 
@@ -670,7 +828,7 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
       const inv = await invoicesService.createInvoice('tenant-a', 'user-1', {
         customerId: 'cust-1',
         amount: 2500,
-      } as any);
+      } as unknown as Parameters<InvoicesService['createInvoice']>[2]);
       expect(inv).toBeDefined();
       expect(executedSqlConfigs[executedSqlConfigs.length - 1].tenant).toBe(
         'tenant-a',
@@ -679,7 +837,7 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
       const quote = await quotationsService.createQuotation('tenant-a', {
         client: 'Client ABC',
         amount: 3000,
-      } as any);
+      } as unknown as Parameters<QuotationsService['createQuotation']>[1]);
       expect(quote).toBeDefined();
       expect(executedSqlConfigs[executedSqlConfigs.length - 1].tenant).toBe(
         'tenant-a',
@@ -699,7 +857,9 @@ describe('Core CRM Services RLS Phase 2 - Tenant Context Integration & Isolation
 
   describe('6. Admin Services (Employees, Roles, Departments)', () => {
     it('executes EmployeesService, RolesService, and DepartmentsService in tenant context', async () => {
-      const mockConfigService = { get: jest.fn().mockReturnValue('') } as any;
+      const mockConfigService = {
+        get: jest.fn().mockReturnValue(''),
+      } as unknown as ConfigService;
       const employeesService = new EmployeesService(
         prismaService,
         mockConfigService,

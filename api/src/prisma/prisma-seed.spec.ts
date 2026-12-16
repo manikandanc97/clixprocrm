@@ -4,7 +4,18 @@ import { PrismaService } from './prisma.service';
 
 describe('PrismaSeedService', () => {
   let service: PrismaSeedService;
-  let prismaMock: any;
+  let prismaMock: {
+    waitUntilReady: jest.Mock;
+    plan: {
+      count: jest.Mock;
+      upsert: jest.Mock;
+      findUnique: jest.Mock;
+      update: jest.Mock;
+    };
+    aiModel: { findUnique: jest.Mock; create: jest.Mock; findMany: jest.Mock };
+    planAiEntitlement: { findMany: jest.Mock; createMany: jest.Mock };
+    platformConfig: { upsert: jest.Mock };
+  };
 
   beforeEach(async () => {
     prismaMock = {
@@ -60,5 +71,37 @@ describe('PrismaSeedService', () => {
 
     expect(prismaMock.plan.count).toHaveBeenCalled();
     expect(prismaMock.plan.upsert).toHaveBeenCalledTimes(3);
+  });
+
+  it('should NOT run canonical seed on ordinary startup unless ENABLE_STARTUP_SEED=true', () => {
+    const prev = process.env.ENABLE_STARTUP_SEED;
+    delete process.env.ENABLE_STARTUP_SEED;
+    const runSpy = jest
+      .spyOn(service, 'runCanonicalSeed')
+      .mockResolvedValue(undefined);
+
+    service.onModuleInit();
+
+    expect(runSpy).not.toHaveBeenCalled();
+    if (prev !== undefined) {
+      process.env.ENABLE_STARTUP_SEED = prev;
+    }
+  });
+
+  it('should run canonical seed on startup when ENABLE_STARTUP_SEED=true', () => {
+    const prev = process.env.ENABLE_STARTUP_SEED;
+    process.env.ENABLE_STARTUP_SEED = 'true';
+    const runSpy = jest
+      .spyOn(service, 'runCanonicalSeed')
+      .mockResolvedValue(undefined);
+
+    service.onModuleInit();
+
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    if (prev !== undefined) {
+      process.env.ENABLE_STARTUP_SEED = prev;
+    } else {
+      delete process.env.ENABLE_STARTUP_SEED;
+    }
   });
 });

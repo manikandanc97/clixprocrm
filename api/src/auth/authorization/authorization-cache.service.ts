@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { getErrorMessage } from '../../common/types/error.types';
 import {
   AUTH_CACHE_LOCAL_MAX_ENTRIES,
   BoundedLruCache,
@@ -180,9 +181,9 @@ export class AuthorizationCacheService {
         };
       }
       return null;
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Redis permissions cache read failed, falling back to DB: ${err?.message || err}`,
+        `Redis permissions cache read failed, falling back to DB: ${getErrorMessage(err)}`,
       );
       return null;
     }
@@ -214,8 +215,7 @@ export class AuthorizationCacheService {
       return;
     }
     const versions =
-      preFetchVersions ||
-      (await ensureUserAndTenantVersions(userId, tenantId));
+      preFetchVersions || (await ensureUserAndTenantVersions(userId, tenantId));
     if ('redisUnavailable' in versions && versions.redisUnavailable) return;
     if (versions.userVer === null || versions.tenantVer === null) return;
 
@@ -324,8 +324,7 @@ export class AuthorizationCacheService {
       return;
     }
     const versions =
-      preFetchVersions ||
-      (await ensureUserAndTenantVersions(userId, tenantId));
+      preFetchVersions || (await ensureUserAndTenantVersions(userId, tenantId));
     if ('redisUnavailable' in versions && versions.redisUnavailable) return;
     if (versions.userVer === null || versions.tenantVer === null) return;
 
@@ -432,8 +431,7 @@ export class AuthorizationCacheService {
       return;
     }
     const versions =
-      preFetchVersions ||
-      (await ensureUserAndTenantVersions(userId, tenantId));
+      preFetchVersions || (await ensureUserAndTenantVersions(userId, tenantId));
     if ('redisUnavailable' in versions && versions.redisUnavailable) return;
     if (versions.userVer === null || versions.tenantVer === null) return;
 

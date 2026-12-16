@@ -49,7 +49,10 @@ describe('SupportService Security - HTML Injection Prevention', () => {
     );
 
     expect(mockSendMail).toHaveBeenCalled();
-    const mailOptions = mockSendMail.mock.calls[0][0];
+    const mailOptions = (mockSendMail.mock.calls[0] as unknown[])[0] as {
+      html: string;
+      to: string;
+    };
 
     // Ensure raw HTML tags are escaped
     expect(mailOptions.html).not.toContain('<script>alert("XSS")</script>');

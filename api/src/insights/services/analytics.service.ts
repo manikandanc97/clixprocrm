@@ -50,37 +50,6 @@ export class AnalyticsService {
     previousStart.setDate(previousStart.getDate() - periodDays);
 
     const leadsBaseWhere: Prisma.LeadWhereInput = { tenantId, deletedAt: null };
-    const tasksBaseWhere: Prisma.TaskWhereInput = { tenantId, deletedAt: null };
-    const customersBaseWhere: Prisma.CustomerWhereInput = {
-      tenantId,
-      deletedAt: null,
-    };
-
-    const currentLeadsWhere: Prisma.LeadWhereInput = {
-      ...leadsBaseWhere,
-      createdAt: { gte: currentStart, lte: now },
-    };
-    const previousLeadsWhere: Prisma.LeadWhereInput = {
-      ...leadsBaseWhere,
-      createdAt: { gte: previousStart, lt: currentStart },
-    };
-    const currentTasksWhere: Prisma.TaskWhereInput = {
-      ...tasksBaseWhere,
-      createdAt: { gte: currentStart, lte: now },
-    };
-    const previousTasksWhere: Prisma.TaskWhereInput = {
-      ...tasksBaseWhere,
-      createdAt: { gte: previousStart, lt: currentStart },
-    };
-    const currentCustomersWhere: Prisma.CustomerWhereInput = {
-      ...customersBaseWhere,
-      createdAt: { gte: currentStart, lte: now },
-    };
-    const previousCustomersWhere: Prisma.CustomerWhereInput = {
-      ...customersBaseWhere,
-      createdAt: { gte: previousStart, lt: currentStart },
-    };
-
     const sevenDaysAgo = new Date(now);
     sevenDaysAgo.setDate(now.getDate() - 6);
     sevenDaysAgo.setHours(0, 0, 0, 0);

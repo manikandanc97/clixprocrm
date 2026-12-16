@@ -24,7 +24,7 @@ export interface UserAuthContext {
     permissions?: Array<{
       module: string;
       action?: string | null;
-      scope?: DataScope | string;
+      scope?: DataScope | (string & {});
       hasAccess: boolean;
     }>;
   }>;
@@ -43,7 +43,8 @@ export interface RecordAccessContext {
   createdById?: string | null;
   teamId?: string | null;
   branchId?: string | null;
-  [key: string]: any;
+  resourceType?: string;
+  [key: string]: unknown;
 }
 
 export interface PermissionDefinition {

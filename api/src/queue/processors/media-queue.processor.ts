@@ -2,6 +2,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Logger, forwardRef } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { invalidateGetMeCache } from '../../auth/auth.service';
+import { getErrorMessage, getErrorStack } from '../../common/types/error.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BrandingService } from '../../workspace/services/branding.service';
 import {
@@ -54,10 +55,10 @@ export class MediaQueueProcessor extends WorkerHost {
           );
           return { skipped: true, reason: `Unknown job type: ${job.name}` };
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `[MEDIA WORKER] Job "${job.name}" (ID: ${job.id}, Tenant: ${job.data?.tenantId}, StoragePath: ${job.data?.storagePath}) failed: ${err?.message || err}`,
-        err?.stack,
+        `[MEDIA WORKER] Job "${job.name}" (ID: ${job.id}, Tenant: ${job.data?.tenantId}, StoragePath: ${job.data?.storagePath}) failed: ${getErrorMessage(err)}`,
+        getErrorStack(err),
       );
       // Re-throw to trigger BullMQ bounded retries
       throw err;

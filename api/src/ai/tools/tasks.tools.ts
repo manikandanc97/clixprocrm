@@ -1,6 +1,8 @@
+import { Prisma, TaskPriority, TaskStatus } from '@prisma/client';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { PERMISSION_MODULES } from '../../common/role-permissions.constants';
+import { getErrorMessage } from '../../common/types/error.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiSecurityService, UserSecurityContext } from '../ai-security.service';
 
@@ -17,7 +19,7 @@ export function buildTasksTools(
     getTasks: tool({
       description:
         'Get a list of tasks visible to the user. Honors organization, team, and private visibility rules.',
-      parameters: z.object({
+      inputSchema: z.object({
         limit: z
           .number()
           .optional()
@@ -65,9 +67,9 @@ export function buildTasksTools(
           const visibilityFilter =
             aiSecurityService.getTasksVisibilityFilter(userContext);
 
-          const whereClause: any = { ...visibilityFilter };
-          if (status) whereClause.status = status;
-          if (priority) whereClause.priority = priority;
+          const whereClause: Prisma.TaskWhereInput = { ...visibilityFilter };
+          if (status) whereClause.status = status as TaskStatus;
+          if (priority) whereClause.priority = priority as TaskPriority;
 
           const tasks = await prisma.withTenantContext(
             { tenantId: userContext.tenantId },
@@ -108,22 +110,23 @@ export function buildTasksTools(
             assignedTo: t.assignedTo?.name || null,
             dueDate: t.dueDate ? t.dueDate.toISOString() : null,
           }));
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
-          return { error: 'Failed to fetch tasks.', details: e.message };
+          return { error: 'Failed to fetch tasks.', details: message };
         }
       },
-    } as any),
+    }),
 
     createTask: tool({
       description:
         'Create a new task in the CRM for the authenticated user or an authorized team member.',
-      parameters: z.object({
+      inputSchema: z.object({
         title: z.string().describe('Title of the task'),
         description: z
           .string()
@@ -217,8 +220,8 @@ export function buildTasksTools(
                   title,
                   description: description || null,
                   dueDate: dueDate ? new Date(dueDate) : null,
-                  priority: priority as any,
-                  visibility: visibility as any,
+                  priority,
+                  visibility,
                   status: 'PENDING',
                 },
                 select: {
@@ -255,21 +258,22 @@ export function buildTasksTools(
               dueDate: newTask.dueDate ? newTask.dueDate.toISOString() : null,
             },
           };
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
-          return { error: 'Failed to create task.', details: e.message };
+          return { error: 'Failed to create task.', details: message };
         }
       },
-    } as any),
+    }),
 
     updateTaskStatus: tool({
       description: 'Update the status of an existing task visible to the user.',
-      parameters: z.object({
+      inputSchema: z.object({
         taskId: z.string().describe('ID of the task to update'),
         status: z
           .enum([
@@ -332,7 +336,7 @@ export function buildTasksTools(
               const updatedTask = await tx.task.update({
                 where: { id: taskId },
                 data: {
-                  status: status as any,
+                  status: status,
                   completedAt: status === 'COMPLETED' ? new Date() : null,
                   completedById:
                     status === 'COMPLETED' ? userContext.userId : null,
@@ -382,22 +386,23 @@ export function buildTasksTools(
             message: `Task "${result.updatedTask.title}" status updated to ${result.updatedTask.status}.`,
             task: result.updatedTask,
           };
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
-          return { error: 'Failed to update task.', details: e.message };
+          return { error: 'Failed to update task.', details: message };
         }
       },
-    } as any),
+    }),
 
     getMeetings: tool({
       description:
         'Get a list of meetings / calendar events visible to the user. Honors organization, team, and private visibility rules.',
-      parameters: z.object({
+      inputSchema: z.object({
         limit: z
           .number()
           .optional()
@@ -437,7 +442,7 @@ export function buildTasksTools(
           const visibilityFilter =
             aiSecurityService.getMeetingsVisibilityFilter(userContext);
 
-          const whereClause: any = { ...visibilityFilter };
+          const whereClause: Prisma.MeetingWhereInput = { ...visibilityFilter };
           if (startDate) whereClause.startTime = { gte: new Date(startDate) };
 
           const meetings = await prisma.withTenantContext(
@@ -481,16 +486,17 @@ export function buildTasksTools(
             status: m.status,
             visibility: m.visibility,
           }));
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
-          return { error: 'Failed to fetch meetings.', details: e.message };
+          return { error: 'Failed to fetch meetings.', details: message };
         }
       },
-    } as any),
+    }),
   };
 }

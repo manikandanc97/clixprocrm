@@ -48,26 +48,50 @@ import {
 import { toValidHex7 } from "@/shared/lib/utils/color-utils";
 
 import { useRouter, usePathname } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/components/auth-provider";
 import { getRoleBadge } from "@/shared/lib/auth/rbac";
 import { AppIcon } from "@/shared/components/icons/app-icon";
 import { cn } from "@/shared/lib/utils";
+import { type OwnCompanyWorkspaceInfo } from "@/shared/lib/auth/tenant-context";
+import {
+  returnToSuperAdmin,
+  switchToOwnCompanyCrm,
+  type OwnCompanySwitchResult,
+} from "@/shared/lib/auth/super-admin-switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/shared/ui/dialog";
+import { Button } from "@/shared/ui/button";
+import { AlertTriangle } from "lucide-react";
 
 type ProfileMenuProps = {
-  user: { name?: string; email?: string; role?: string; roleName?: string; displayName?: string; avatar?: string | null; } | null;
+  user: { name?: string; email?: string; role?: string; roleName?: string; displayName?: string; avatar?: string | null; isSuperAdmin?: boolean; ownCompanyWorkspace?: OwnCompanyWorkspaceInfo | null; } | null;
   initials: string;
 };
 
 export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [switchError, setSwitchError] = useState<Extract<OwnCompanySwitchResult, { ok: false }> | null>(null);
   const [fontSearch, setFontSearch] = useState("");
   const [fontSearchTrigger, setFontSearchTrigger] = useState(0);
   const [isFontSearchFocused, setIsFontSearchFocused] = useState(false);
   const { accentColor, setAccentColor, fontFamily, setFontFamily } = useSettings();
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const isSuperAdminPath = pathname?.startsWith("/super-admin");
-  const { logout, access } = useAuth();
+  const { logout, access, loading, isInitializing, initError, refreshUser } = useAuth();
+  const isProfileLoading = loading || isInitializing;
+  const isSuperAdminUser =
+    user?.isSuperAdmin === true ||
+    user?.role?.toUpperCase() === "SUPER_ADMIN" ||
+    user?.role?.toUpperCase() === "SUPERADMIN";
 
   const handleLogout = async () => {
     setShowLogoutConfirm(false);
@@ -206,7 +230,22 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
                   <AppIcon icon={Settings} name="settings" size={16} className="text-primary transition-colors" />
                   <span>Platform Settings</span>
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => router.push("/dashboard")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
+                <DropdownMenuItem
+                  onClick={() => {
+                    const result = switchToOwnCompanyCrm({
+                      ownCompanyWorkspace: user?.ownCompanyWorkspace,
+                      isLoading: isProfileLoading,
+                      profileError: initError,
+                      isSuperAdmin: isSuperAdminUser,
+                      queryClient,
+                      navigate: (href) => router.push(href),
+                    });
+                    if (!result.ok) {
+                      setSwitchError(result);
+                    }
+                  }}
+                  className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5"
+                >
                   <AppIcon icon={ArrowLeftRight} name="arrowLeftRight" size={16} className="text-primary transition-colors" />
                   <span>Switch to Tenant CRM</span>
                 </DropdownMenuItem>
@@ -221,8 +260,16 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
                   <AppIcon icon={CreditCard} name="plans" size={16} className="text-primary transition-colors" />
                   <span>Subscription & Billing</span>
                 </DropdownMenuItem>
-                {(user?.role?.toUpperCase() === "SUPER_ADMIN" || user?.role?.toUpperCase() === "SUPERADMIN") && (
-                  <DropdownMenuItem onClick={() => router.push("/super-admin")} className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5">
+                {isSuperAdminUser && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      returnToSuperAdmin({
+                        queryClient,
+                        navigate: (href) => router.push(href),
+                      });
+                    }}
+                    className="cursor-pointer py-1.5 px-2.5 rounded-xl text-[13px] font-medium leading-none gap-2.5"
+                  >
                     <AppIcon icon={ShieldCheck} name="security" size={16} className="text-primary transition-colors" />
                     <span>Super Admin Portal</span>
                   </DropdownMenuItem>
@@ -411,6 +458,42 @@ export default function ProfileMenu({ user, initials }: ProfileMenuProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <Dialog open={!!switchError} onOpenChange={(open) => !open && setSwitchError(null)}>
+        <DialogContent className="sm:max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
+              <span>{switchError?.title}</span>
+            </DialogTitle>
+            <DialogDescription>{switchError?.message}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSwitchError(null)}>
+              Close
+            </Button>
+            {switchError?.reason === "PROFILE_ERROR" || switchError?.reason === "STALE_PROFILE" ? (
+              <Button
+                onClick={async () => {
+                  setSwitchError(null);
+                  await refreshUser();
+                }}
+              >
+                Refresh Profile
+              </Button>
+            ) : switchError?.reason !== "LOADING" ? (
+              <Button
+                onClick={() => {
+                  setSwitchError(null);
+                  router.push("/super-admin/organizations");
+                }}
+              >
+                Go to Organizations
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

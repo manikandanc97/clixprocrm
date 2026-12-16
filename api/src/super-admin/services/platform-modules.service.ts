@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreatePlatformModuleDto,
@@ -41,7 +42,7 @@ export class PlatformModulesService {
       // Backfill any records created before the navigationScope column existed
       await this.prisma.platformModule
         .updateMany({
-          where: { navigationScope: '' as any },
+          where: { navigationScope: '' },
           data: { navigationScope: 'TENANT_CRM' },
         })
         .catch(() => {
@@ -162,7 +163,7 @@ export class PlatformModulesService {
     await this.seedSuperAdminMenusIfEmpty();
 
     const scope = filters?.navigationScope || 'TENANT_CRM';
-    const where: any = { navigationScope: scope };
+    const where: Prisma.PlatformModuleWhereInput = { navigationScope: scope };
 
     if (filters?.group && filters.group !== 'ALL') {
       where.group = filters.group;
@@ -422,7 +423,7 @@ export class PlatformModulesService {
         details: {
           moduleId: id,
           scope: existing.navigationScope,
-          changes: dto as any,
+          changes: { ...dto },
         },
       },
     });

@@ -9,6 +9,19 @@ import {
 } from '../../common/utils/crm-formatters.util';
 import { InboundEmailService } from '../../email/services/inbound-email.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { getErrorMessage, getErrorStack } from '../../common/types/error.types';
+
+function extractMessageId(info: unknown): string | undefined {
+  if (
+    info &&
+    typeof info === 'object' &&
+    'messageId' in info &&
+    typeof (info as { messageId?: unknown }).messageId === 'string'
+  ) {
+    return (info as { messageId: string }).messageId;
+  }
+  return undefined;
+}
 import {
   EMAIL_JOB_NAMES,
   EmailJobPayload,
@@ -86,10 +99,10 @@ export class EmailQueueProcessor extends WorkerHost {
           );
           return { skipped: true, reason: `Unknown job type: ${job.name}` };
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `[EMAIL WORKER] Job "${job.name}" (ID: ${job.id}) failed: ${err?.message || err}`,
-        err?.stack,
+        `[EMAIL WORKER] Job "${job.name}" (ID: ${job.id}) failed: ${getErrorMessage(err)}`,
+        getErrorStack(err),
       );
       // Re-throw so BullMQ triggers bounded exponential retry
       throw err;
@@ -186,7 +199,7 @@ export class EmailQueueProcessor extends WorkerHost {
       return { success: true, messageId: `sim_${Date.now()}` };
     }
 
-    const info = await this.transporter.sendMail({
+    const info: unknown = await this.transporter.sendMail({
       from:
         process.env.SMTP_FROM ||
         '"ClixProCRM Security" <no-reply@clixprocrm.com>',
@@ -195,10 +208,11 @@ export class EmailQueueProcessor extends WorkerHost {
       html: htmlContent,
     });
 
+    const messageId = extractMessageId(info);
     this.logger.log(
-      `[EMAIL WORKER] Security alert sent to ${to} (Message ID: ${info?.messageId || 'sent'})`,
+      `[EMAIL WORKER] Security alert sent to ${to} (Message ID: ${messageId || 'sent'})`,
     );
-    return { success: true, messageId: info?.messageId };
+    return { success: true, messageId };
   }
 
   /**
@@ -306,7 +320,7 @@ export class EmailQueueProcessor extends WorkerHost {
 
       let messageId = `msg_${Date.now()}`;
       if (process.env.SMTP_HOST && process.env.SMTP_USER) {
-        const info = await this.transporter.sendMail({
+        const info: unknown = await this.transporter.sendMail({
           from:
             process.env.SMTP_FROM ||
             `"${companyName}" <billing@clixprocrm.com>`,
@@ -315,7 +329,7 @@ export class EmailQueueProcessor extends WorkerHost {
           subject,
           html: htmlContent,
         });
-        messageId = info?.messageId || messageId;
+        messageId = extractMessageId(info) || messageId;
       }
 
       // Record timeline event
@@ -535,7 +549,7 @@ export class EmailQueueProcessor extends WorkerHost {
       return { success: true, messageId: `sim_${Date.now()}` };
     }
 
-    const info = await this.transporter.sendMail({
+    const info: unknown = await this.transporter.sendMail({
       from: `"Clixpro Support" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
       to: supportRecipient,
       subject: `[ClixProCRM Support] #${ticketId} - ${subject.slice(0, 80)}`,
@@ -545,7 +559,7 @@ export class EmailQueueProcessor extends WorkerHost {
     this.logger.log(
       `[EMAIL WORKER] Support ticket email delivered for #${ticketId}`,
     );
-    return { success: true, messageId: info?.messageId };
+    return { success: true, messageId: extractMessageId(info) };
   }
 
   /**

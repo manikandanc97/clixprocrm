@@ -11,6 +11,10 @@ import {
 } from '@nestjs/common';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
+import {
+  assertAuthenticatedRequest,
+  type SuperAdminRequest,
+} from '../../common/types/request.types';
 import { parsePaginationParams } from '../../common/utils/pagination.util';
 import {
   CreatePlatformSubscriptionDto,
@@ -49,10 +53,11 @@ export class PlatformBillingController {
 
   @Post('subscriptions')
   async createSubscription(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Body() body: CreatePlatformSubscriptionDto,
   ) {
-    const actorId = req.user?.id || req.user?.sub || 'SUPER_ADMIN';
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || 'SUPER_ADMIN';
     const result = await this.billingService.createOrUpdateSubscription(
       actorId,
       body,
@@ -87,11 +92,12 @@ export class PlatformBillingController {
 
   @Post('invoices/:id/refund')
   async processRefund(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Param('id') id: string,
     @Body() body: ProcessPlatformRefundDto,
   ) {
-    const actorId = req.user?.id || req.user?.sub || 'SUPER_ADMIN';
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || 'SUPER_ADMIN';
     const refund = await this.billingService.processPlatformRefund(
       id,
       actorId,
@@ -108,10 +114,11 @@ export class PlatformBillingController {
 
   @Put('settings')
   async updateSettings(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Body() body: UpdatePlatformBillingConfigDto,
   ) {
-    const actorId = req.user?.id || req.user?.sub || 'SUPER_ADMIN';
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || 'SUPER_ADMIN';
     const config = await this.billingService.updateBillingConfig(actorId, body);
     return { success: true, data: config };
   }

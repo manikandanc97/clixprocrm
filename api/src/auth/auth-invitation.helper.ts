@@ -343,7 +343,9 @@ export async function acceptInvitationHelper(
     const errObj = error as { code?: string; message?: string };
     if (
       errObj?.code === 'P2002' ||
-      String(errObj?.message || '').includes('unique_active_tenant_user_per_user')
+      String(errObj?.message || '').includes(
+        'unique_active_tenant_user_per_user',
+      )
     ) {
       throw new ConflictException(
         'You already belong to an active company workspace.',

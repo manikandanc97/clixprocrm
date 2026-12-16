@@ -3,17 +3,54 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
+import type { PrismaService } from '../prisma/prisma.service';
 import { EmployeesService } from '../admin/services/employees.service';
 import { PlatformUsersService } from '../super-admin/services/platform-users.service';
 import { AuthService } from './auth.service';
 
 describe('Single Super Admin Architectural Invariant & Safeguards Suite', () => {
-  let mockPrisma: any;
+  type EmpArgs = ConstructorParameters<typeof EmployeesService>;
+  type AuthArgs = ConstructorParameters<typeof AuthService>;
+  let mockPrisma: {
+    user: {
+      findUnique: jest.Mock;
+      findMany: jest.Mock;
+      update: jest.Mock;
+      create: jest.Mock;
+      delete: jest.Mock;
+      count: jest.Mock;
+    };
+    tenantUser: {
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      findMany?: jest.Mock;
+      updateMany: jest.Mock;
+      update: jest.Mock;
+      delete: jest.Mock;
+      deleteMany: jest.Mock;
+      count: jest.Mock;
+    };
+    tenant: {
+      findUnique: jest.Mock;
+      delete: jest.Mock;
+    };
+    auditLog: { create: jest.Mock; updateMany?: jest.Mock };
+    createSealedAuditLog: jest.Mock;
+    withTenantContext: jest.Mock;
+    $transaction: jest.Mock;
+    $executeRawUnsafe: jest.Mock;
+    $queryRawUnsafe: jest.Mock;
+    [key: string]: unknown;
+  };
   let platformUsersService: PlatformUsersService;
   let employeesService: EmployeesService;
   let authService: AuthService;
-  let mockConfigService: any;
-  let mockBrandingService: any;
+  let mockConfigService: { get: jest.Mock };
+  let mockBrandingService: {
+    processAndUploadAvatar: jest.Mock;
+    processAndUploadLogo: jest.Mock;
+  };
 
   beforeEach(() => {
     mockPrisma = {
@@ -44,15 +81,18 @@ describe('Single Super Admin Architectural Invariant & Safeguards Suite', () => 
       createSealedAuditLog: jest
         .fn()
         .mockResolvedValue({ id: 'sealed-audit-1' }),
-      withTenantContext: jest.fn().mockImplementation((opts, callback) => {
-        return callback(mockPrisma);
-      }),
-      $transaction: jest.fn().mockImplementation((callback) => {
-        return callback(mockPrisma);
-      }),
+      withTenantContext: jest.fn(),
+      $transaction: jest.fn(),
       $executeRawUnsafe: jest.fn().mockResolvedValue(1),
       $queryRawUnsafe: jest.fn().mockResolvedValue([]),
     };
+    mockPrisma.withTenantContext.mockImplementation(
+      (_opts: unknown, callback: (tx: typeof mockPrisma) => unknown) =>
+        callback(mockPrisma),
+    );
+    mockPrisma.$transaction.mockImplementation(
+      (callback: (tx: typeof mockPrisma) => unknown) => callback(mockPrisma),
+    );
 
     mockConfigService = {
       get: jest.fn().mockReturnValue('mock-val'),
@@ -63,9 +103,17 @@ describe('Single Super Admin Architectural Invariant & Safeguards Suite', () => 
       processAndUploadLogo: jest.fn(),
     };
 
-    platformUsersService = new PlatformUsersService(mockPrisma);
-    employeesService = new EmployeesService(mockPrisma, mockConfigService);
-    authService = new AuthService(mockPrisma, mockBrandingService);
+    const prismaService = mockPrisma as unknown as PrismaService;
+    platformUsersService = new PlatformUsersService(prismaService);
+    employeesService = new EmployeesService(
+      prismaService,
+      mockConfigService as unknown as ConfigService,
+      {} as unknown as EmpArgs[2],
+    );
+    authService = new AuthService(
+      prismaService,
+      mockBrandingService as unknown as AuthArgs[1],
+    );
   });
 
   describe('1. Platform Super Admin Transfer of Ownership (Atomic Flow)', () => {
@@ -203,7 +251,7 @@ describe('Single Super Admin Architectural Invariant & Safeguards Suite', () => 
           details: expect.objectContaining({
             previousSuperAdminId: 'old-super-admin',
             newSuperAdminId: 'new-super-admin',
-          }),
+          }) as unknown,
         }),
         expect.anything(),
       );
@@ -254,10 +302,7 @@ describe('Single Super Admin Architectural Invariant & Safeguards Suite', () => 
       await expect(
         employeesService.deleteEmployee('tenant-1', 'super-admin-1', 'ADMIN'),
       ).rejects.toThrow(
-        expect.objectContaining({
-          message:
-            'Cannot delete the Platform Super Admin from workspace employee management.',
-        }),
+        'Cannot delete the Platform Super Admin from workspace employee management.',
       );
     });
 
@@ -269,10 +314,7 @@ describe('Single Super Admin Architectural Invariant & Safeguards Suite', () => 
           'SUPER_ADMIN',
         ),
       ).rejects.toThrow(
-        expect.objectContaining({
-          message:
-            'SUPER_ADMIN is a platform-level role and cannot be created inside an organization.',
-        }),
+        'SUPER_ADMIN is a platform-level role and cannot be created inside an organization.',
       );
     });
 
@@ -380,7 +422,7 @@ describe('Single Super Admin Architectural Invariant & Safeguards Suite', () => 
           details: expect.objectContaining({
             deletedUserId: 'user-to-delete',
             deletedUserEmail: 'regular@example.com',
-          }),
+          }) as unknown,
         }),
         expect.anything(),
       );

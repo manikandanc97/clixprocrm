@@ -1,9 +1,11 @@
+import { Prisma } from '@prisma/client';
+
 /**
  * Helper executing the atomic database transactions for organization and user account deletions.
  */
 
 export async function executeAdminWorkspaceDeletionTransaction(
-  tx: any,
+  tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
 ) {
@@ -43,7 +45,7 @@ export async function executeAdminWorkspaceDeletionTransaction(
     select: { id: true },
   });
   if (convs.length > 0) {
-    const convIds = convs.map((c: any) => c.id);
+    const convIds = convs.map((c) => c.id);
     await tx.aiMessage.deleteMany({
       where: { conversationId: { in: convIds } },
     });
@@ -55,7 +57,7 @@ export async function executeAdminWorkspaceDeletionTransaction(
     select: { id: true },
   });
   if (docs.length > 0) {
-    const docIds = docs.map((d: any) => d.id);
+    const docIds = docs.map((d) => d.id);
     await tx.documentChunk.deleteMany({
       where: { documentId: { in: docIds } },
     });
@@ -88,7 +90,7 @@ export async function executeAdminWorkspaceDeletionTransaction(
     where: { tenantId },
     select: { userId: true },
   });
-  const userIdsInTenant: string[] = tenantUsers.map((tu: any) => tu.userId);
+  const userIdsInTenant: string[] = tenantUsers.map((tu) => tu.userId);
 
   // Delete tenant user memberships
   await tx.tenantUser.deleteMany({ where: { tenantId } });
@@ -99,7 +101,7 @@ export async function executeAdminWorkspaceDeletionTransaction(
     select: { id: true },
   });
   if (roles.length > 0) {
-    const roleIds = roles.map((r: any) => r.id);
+    const roleIds = roles.map((r) => r.id);
     await tx.rolePermission.deleteMany({
       where: { roleId: { in: roleIds } },
     });
@@ -156,7 +158,7 @@ export async function executeAdminWorkspaceDeletionTransaction(
 }
 
 export async function executeMemberAccountDeletionTransaction(
-  tx: any,
+  tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
   membershipId: string,
@@ -207,7 +209,7 @@ export async function executeMemberAccountDeletionTransaction(
     select: { id: true },
   });
   if (convs.length > 0) {
-    const convIds = convs.map((c: any) => c.id);
+    const convIds = convs.map((c) => c.id);
     await tx.aiMessage.deleteMany({
       where: { conversationId: { in: convIds } },
     });

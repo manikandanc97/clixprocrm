@@ -18,15 +18,50 @@ interface RoleSeedDefinition {
 }
 
 const DEFAULT_WORKSPACE_ROLES: RoleSeedDefinition[] = [
-  { key: 'COMPANY_OWNER', name: ROLE_DISPLAY_NAMES.COMPANY_OWNER || 'Company Owner', priority: 100, scope: 'ORGANIZATION' },
+  {
+    key: 'COMPANY_OWNER',
+    name: ROLE_DISPLAY_NAMES.COMPANY_OWNER || 'Company Owner',
+    priority: 100,
+    scope: 'ORGANIZATION',
+  },
   { key: 'ADMIN', name: 'ADMIN', priority: 90, scope: 'ORGANIZATION' },
   { key: 'MANAGER', name: 'MANAGER', priority: 70, scope: 'TEAM' },
-  { key: 'DEVELOPER', name: ROLE_DISPLAY_NAMES.DEVELOPER || 'Developer', priority: 50, scope: 'OWN' },
-  { key: 'UI_UX_DESIGNER', name: ROLE_DISPLAY_NAMES.UI_UX_DESIGNER || 'UI/UX Designer', priority: 50, scope: 'OWN' },
-  { key: 'DIGITAL_MARKETER', name: ROLE_DISPLAY_NAMES.DIGITAL_MARKETER || 'Digital Marketer', priority: 50, scope: 'TEAM' },
-  { key: 'SALES_EXECUTIVE', name: ROLE_DISPLAY_NAMES.SALES_EXECUTIVE || 'Sales Executive', priority: 50, scope: 'OWN' },
-  { key: 'ACCOUNTANT', name: ROLE_DISPLAY_NAMES.ACCOUNTANT || 'Accountant', priority: 50, scope: 'ORGANIZATION' },
-  { key: 'VIEWER', name: ROLE_DISPLAY_NAMES.VIEWER || 'Viewer', priority: 20, scope: 'ORGANIZATION' },
+  {
+    key: 'DEVELOPER',
+    name: ROLE_DISPLAY_NAMES.DEVELOPER || 'Developer',
+    priority: 50,
+    scope: 'OWN',
+  },
+  {
+    key: 'UI_UX_DESIGNER',
+    name: ROLE_DISPLAY_NAMES.UI_UX_DESIGNER || 'UI/UX Designer',
+    priority: 50,
+    scope: 'OWN',
+  },
+  {
+    key: 'DIGITAL_MARKETER',
+    name: ROLE_DISPLAY_NAMES.DIGITAL_MARKETER || 'Digital Marketer',
+    priority: 50,
+    scope: 'TEAM',
+  },
+  {
+    key: 'SALES_EXECUTIVE',
+    name: ROLE_DISPLAY_NAMES.SALES_EXECUTIVE || 'Sales Executive',
+    priority: 50,
+    scope: 'OWN',
+  },
+  {
+    key: 'ACCOUNTANT',
+    name: ROLE_DISPLAY_NAMES.ACCOUNTANT || 'Accountant',
+    priority: 50,
+    scope: 'ORGANIZATION',
+  },
+  {
+    key: 'VIEWER',
+    name: ROLE_DISPLAY_NAMES.VIEWER || 'Viewer',
+    priority: 20,
+    scope: 'ORGANIZATION',
+  },
   { key: 'EMPLOYEE', name: 'EMPLOYEE', priority: 10, scope: 'OWN' },
 ];
 
@@ -107,7 +142,10 @@ export async function registerWorkspaceHelper(params: {
           'Platform administrators cannot create normal company workspaces.',
         );
       }
-      if (existingEmailUser.memberships && existingEmailUser.memberships.length > 0) {
+      if (
+        existingEmailUser.memberships &&
+        existingEmailUser.memberships.length > 0
+      ) {
         throw new ConflictException(
           'User already belongs to an active company workspace.',
         );
@@ -266,7 +304,9 @@ export async function registerWorkspaceHelper(params: {
     const errObj = error as { code?: string; message?: string };
     if (
       errObj?.code === 'P2002' ||
-      String(errObj?.message || '').includes('unique_active_tenant_user_per_user')
+      String(errObj?.message || '').includes(
+        'unique_active_tenant_user_per_user',
+      )
     ) {
       throw new ConflictException(
         'User already belongs to an active company workspace.',

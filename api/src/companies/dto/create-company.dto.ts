@@ -22,7 +22,7 @@ export class CreateCompanyDto {
   website?: string;
 
   @IsOptional()
-  @ValidateIf((o) => o.email !== '')
+  @ValidateIf((o: CreateCompanyDto) => o.email !== '')
   @IsEmail({}, { message: 'Invalid email' })
   email?: string;
 

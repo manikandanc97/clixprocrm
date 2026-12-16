@@ -6,7 +6,7 @@ import { PrismaService } from './prisma/prisma.service';
 
 describe('AppController Health & Readiness', () => {
   let controller: AppController;
-  let prismaMock: any;
+  let prismaMock: { $queryRaw: jest.Mock };
 
   beforeEach(async () => {
     prismaMock = {
@@ -55,9 +55,14 @@ describe('AppController Health & Readiness', () => {
     await expect(controller.getReadiness()).rejects.toThrow(HttpException);
     try {
       await controller.getReadiness();
-    } catch (err: any) {
-      expect(err.getStatus()).toBe(HttpStatus.SERVICE_UNAVAILABLE);
-      const res = err.getResponse();
+    } catch (err: unknown) {
+      expect(err).toBeInstanceOf(HttpException);
+      const httpErr = err as HttpException;
+      expect(httpErr.getStatus()).toBe(HttpStatus.SERVICE_UNAVAILABLE);
+      const res = httpErr.getResponse() as {
+        status: string;
+        checks: { database: { status: string } };
+      };
       expect(res.status).toBe('DOWN');
       expect(res.checks.database.status).toBe('DOWN');
     }

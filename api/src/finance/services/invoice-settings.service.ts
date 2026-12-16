@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { toNumber } from '../../common/utils/crm-formatters.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateInvoiceSettingsDto } from '../dto/enterprise-invoice.dto';
@@ -61,7 +62,10 @@ export class InvoiceSettingsService {
         where: { tenantId },
       });
 
-      const dataToSave: any = {
+      const dataToSave: Omit<
+        Prisma.TenantInvoiceSettingsUncheckedCreateInput,
+        'tenantId'
+      > = {
         ...(dto.invoicePrefix !== undefined && {
           invoicePrefix: dto.invoicePrefix.toUpperCase().trim(),
         }),
@@ -122,7 +126,9 @@ export class InvoiceSettingsService {
           userId,
           action: 'INVOICE_SETTINGS_UPDATED',
           module: 'INVOICES',
-          details: JSON.parse(JSON.stringify({ ...dto })),
+          details: JSON.parse(
+            JSON.stringify({ ...dto }),
+          ) as Prisma.InputJsonValue,
         },
       });
 

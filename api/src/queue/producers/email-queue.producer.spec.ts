@@ -1,3 +1,4 @@
+import type { Queue } from 'bullmq';
 import { EMAIL_JOB_NAMES } from '../interfaces/email-jobs';
 import {
   EMAIL_DEFAULT_JOB_OPTS,
@@ -6,19 +7,24 @@ import {
 
 describe('EmailQueueProducer Suite', () => {
   let producer: EmailQueueProducer;
-  let mockQueue: any;
+  let mockQueue: { add: jest.Mock; getJob: jest.Mock };
 
   beforeEach(() => {
     mockQueue = {
-      add: jest.fn().mockImplementation(async (name, data, opts) => ({
-        id: opts?.jobId || 'mock-job-id-123',
-        name,
-        data,
-        opts,
-      })),
+      add: jest
+        .fn()
+        .mockImplementation(
+          (name: string, data: unknown, opts?: { jobId?: string }) =>
+            Promise.resolve({
+              id: opts?.jobId || 'mock-job-id-123',
+              name,
+              data,
+              opts,
+            }),
+        ),
       getJob: jest.fn().mockResolvedValue(null),
     };
-    producer = new EmailQueueProducer(mockQueue);
+    producer = new EmailQueueProducer(mockQueue as unknown as Queue);
   });
 
   it('should indicate queue is available when injected', () => {
@@ -52,7 +58,7 @@ describe('EmailQueueProducer Suite', () => {
           to: 'user@example.com',
           browser: 'Chrome 122',
           correlationId: 'corr-sec-1',
-          timestamp: expect.any(String),
+          timestamp: expect.any(String) as unknown,
           jobId: 'security-alert:tenant-abc:usr-123:corr-sec-1',
         }),
         expect.objectContaining({
@@ -77,7 +83,7 @@ describe('EmailQueueProducer Suite', () => {
         expect.objectContaining({
           tenantId: 'system',
           userId: 'system',
-          correlationId: expect.any(String),
+          correlationId: expect.any(String) as unknown,
         }),
         expect.any(Object),
       );
@@ -105,7 +111,7 @@ describe('EmailQueueProducer Suite', () => {
           invoiceId: 'inv-999',
           options: expect.objectContaining({
             recipientEmail: 'client@example.com',
-          }),
+          }) as unknown,
           jobId: 'invoice-email:inv-999:client_example_com',
         }),
         expect.objectContaining({

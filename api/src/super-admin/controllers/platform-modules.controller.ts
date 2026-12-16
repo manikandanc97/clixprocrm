@@ -16,6 +16,11 @@ import {
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
 import {
+  type AuthenticatedRequest,
+  assertAuthenticatedRequest,
+  type SuperAdminRequest,
+} from '../../common/types/request.types';
+import {
   CreatePlatformModuleDto,
   PlatformModulesService,
   UpdatePlatformModuleDto,
@@ -32,12 +37,15 @@ export class PlatformModulesController {
    */
   @Get('navigation')
   @UseGuards(SupabaseAuthGuard)
-  async getNavigation(@Req() req: any) {
+  async getNavigation(@Req() req: AuthenticatedRequest) {
     const user = req.user;
+    const permissionKeys = req.userRole?.permissions
+      ?.filter((p) => p.hasAccess)
+      .map((p) => (p.action ? `${p.module}:${p.action}` : p.module));
     const modules = await this.modulesService.getNavigationMenu({
       isSuperAdmin: user?.isSuperAdmin === true,
-      role: user?.role,
-      permissions: user?.permissions,
+      role: typeof user?.role === 'string' ? user.role : undefined,
+      permissions: permissionKeys,
     });
     return {
       success: true,
@@ -99,7 +107,10 @@ export class PlatformModulesController {
 
   @Post()
   @UseGuards(SupabaseAuthGuard, SuperAdminGuard)
-  async createModule(@Req() req: any, @Body() body: CreatePlatformModuleDto) {
+  async createModule(
+    @Req() req: SuperAdminRequest,
+    @Body() body: CreatePlatformModuleDto,
+  ) {
     if (!body.label || !body.route) {
       throw new HttpException(
         { success: false, message: 'Module label and route are required' },
@@ -107,7 +118,9 @@ export class PlatformModulesController {
       );
     }
 
-    const data = await this.modulesService.createModule(body, req.user.id);
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
+    const data = await this.modulesService.createModule(body, actorId);
     return {
       success: true,
       data,
@@ -118,12 +131,14 @@ export class PlatformModulesController {
   @Patch('reorder')
   @UseGuards(SupabaseAuthGuard, SuperAdminGuard)
   async reorderModules(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Body() body: { items: Array<{ id: string; sortOrder: number }> },
   ) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const result = await this.modulesService.reorderModules(
       body.items,
-      req.user.id,
+      actorId,
     );
     return result;
   }
@@ -131,11 +146,13 @@ export class PlatformModulesController {
   @Put(':id')
   @UseGuards(SupabaseAuthGuard, SuperAdminGuard)
   async updateModule(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Param('id') id: string,
     @Body() body: UpdatePlatformModuleDto,
   ) {
-    const data = await this.modulesService.updateModule(id, body, req.user.id);
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
+    const data = await this.modulesService.updateModule(id, body, actorId);
     return {
       success: true,
       data,
@@ -146,14 +163,16 @@ export class PlatformModulesController {
   @Patch(':id/toggle')
   @UseGuards(SupabaseAuthGuard, SuperAdminGuard)
   async toggleStatus(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Param('id') id: string,
     @Body() body: { isEnabled?: boolean; isVisible?: boolean },
   ) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const data = await this.modulesService.toggleModuleStatus(
       id,
       body,
-      req.user.id,
+      actorId,
     );
     return {
       success: true,
@@ -164,8 +183,10 @@ export class PlatformModulesController {
 
   @Delete(':id')
   @UseGuards(SupabaseAuthGuard, SuperAdminGuard)
-  async deleteModule(@Req() req: any, @Param('id') id: string) {
-    const result = await this.modulesService.deleteModule(id, req.user.id);
+  async deleteModule(@Req() req: SuperAdminRequest, @Param('id') id: string) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
+    const result = await this.modulesService.deleteModule(id, actorId);
     return result;
   }
 }

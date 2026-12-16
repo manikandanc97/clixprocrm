@@ -6,9 +6,13 @@ import { SupportService } from './services/support.service';
 
 describe('Support Ticket Flow & Tenant Isolation', () => {
   let service: SupportService;
-  let mockPrisma: any;
-  let mockNotifications: any;
-  let mockStorage: any;
+  let mockPrisma: {
+    withTenantContext: jest.Mock;
+    user: { findMany: jest.Mock };
+    createSealedAuditLog: jest.Mock;
+  };
+  let mockNotifications: { createNotification: jest.Mock };
+  let mockStorage: { uploadAttachment: jest.Mock };
 
   const sampleTicket = {
     id: 'ticket-uuid-1',
@@ -67,47 +71,57 @@ describe('Support Ticket Flow & Tenant Isolation', () => {
 
   beforeEach(async () => {
     mockPrisma = {
-      withTenantContext: jest.fn(async (opts, cb) => {
-        const tx = {
-          supportTicket: {
-            create: jest.fn().mockResolvedValue(sampleTicket),
-            findMany: jest.fn().mockResolvedValue([sampleTicket]),
-            findFirst: jest.fn().mockImplementation((query) => {
-              if (
-                (!query.where.tenantId ||
-                  query.where.tenantId === 'tenant-alpha') &&
-                (!query.where.createdById ||
-                  query.where.createdById === 'user-charlie')
-              ) {
-                return Promise.resolve(sampleTicket);
-              }
-              return Promise.resolve(null);
-            }),
-            update: jest.fn().mockImplementation((args) =>
-              Promise.resolve({
-                ...sampleTicket,
-                ...args.data,
-                status: args.data.status || 'IN_PROGRESS',
-              }),
-            ),
-            delete: jest.fn().mockResolvedValue(sampleTicket),
-          },
-          supportTicketMessage: {
-            create: jest.fn().mockResolvedValue({ id: 'msg-new' }),
-            update: jest.fn().mockResolvedValue({ id: 'msg-1' }),
-            deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
-          },
-          supportTicketAttachment: {
-            deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
-          },
-          user: {
-            findMany: jest
-              .fn()
-              .mockResolvedValue([{ id: 'sa-1' }, { id: 'sa-2' }]),
-          },
-        };
-        return cb(tx);
-      }),
+      withTenantContext: jest.fn(
+        async (_opts: unknown, cb: (tx: unknown) => Promise<unknown>) => {
+          const tx = {
+            supportTicket: {
+              create: jest.fn().mockResolvedValue(sampleTicket),
+              findMany: jest.fn().mockResolvedValue([sampleTicket]),
+              findFirst: jest
+                .fn()
+                .mockImplementation(
+                  (query: {
+                    where: { tenantId?: string; createdById?: string };
+                  }) => {
+                    if (
+                      (!query.where.tenantId ||
+                        query.where.tenantId === 'tenant-alpha') &&
+                      (!query.where.createdById ||
+                        query.where.createdById === 'user-charlie')
+                    ) {
+                      return Promise.resolve(sampleTicket);
+                    }
+                    return Promise.resolve(null);
+                  },
+                ),
+              update: jest
+                .fn()
+                .mockImplementation((args: { data: { status?: string } }) =>
+                  Promise.resolve({
+                    ...sampleTicket,
+                    ...args.data,
+                    status: args.data.status || 'IN_PROGRESS',
+                  }),
+                ),
+              delete: jest.fn().mockResolvedValue(sampleTicket),
+            },
+            supportTicketMessage: {
+              create: jest.fn().mockResolvedValue({ id: 'msg-new' }),
+              update: jest.fn().mockResolvedValue({ id: 'msg-1' }),
+              deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
+            },
+            supportTicketAttachment: {
+              deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+            },
+            user: {
+              findMany: jest
+                .fn()
+                .mockResolvedValue([{ id: 'sa-1' }, { id: 'sa-2' }]),
+            },
+          };
+          return cb(tx);
+        },
+      ),
       user: {
         findMany: jest.fn().mockResolvedValue([{ id: 'sa-1' }, { id: 'sa-2' }]),
       },

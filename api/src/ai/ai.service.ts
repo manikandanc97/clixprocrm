@@ -6,9 +6,25 @@ import {
   generateText,
   isStepCount,
   streamText,
+  type UIMessage,
 } from 'ai';
 import { EncryptionService } from '../common/encryption/encryption.service';
+import { getErrorMessage } from '../common/types/error.types';
 import { PrismaService } from '../prisma/prisma.service';
+
+export type AiChatMessageInput =
+  | string
+  | {
+      role?: 'system' | 'user' | 'assistant';
+      content?: unknown;
+      parts?: UIMessage['parts'];
+    };
+
+type StreamPipeResult = {
+  pipeUIMessageStreamToResponse: (
+    res: NodeJS.WritableStream,
+  ) => Promise<void> | void;
+};
 import { AiSecurityService, UserSecurityContext } from './ai-security.service';
 import { buildCustomersTools } from './tools/customers.tools';
 import { buildDealsTools } from './tools/deals.tools';
@@ -29,7 +45,7 @@ import { buildTasksTools } from './tools/tasks.tools';
  */
 @Injectable()
 export class AiService {
-  private googleAi: any;
+  private googleAi: ReturnType<typeof createGoogleGenerativeAI> | null = null;
 
   constructor(
     private readonly configService: ConfigService,
@@ -139,27 +155,28 @@ RESPONSE & TOKEN RULES:
   /**
    * Sanitizes and ensures message structure is compliant with UIMessage specification.
    */
-  private sanitizeMessages(messages: any[]): any[] {
-    return (messages || []).map((m) => {
+  private sanitizeMessages(
+    messages: AiChatMessageInput[],
+  ): Array<Omit<UIMessage, 'id'>> {
+    return (messages || []).map((m): Omit<UIMessage, 'id'> => {
       if (typeof m === 'string') {
         return { role: 'user', parts: [{ type: 'text', text: m }] };
       }
+      const role = m.role || 'user';
       if (m.parts && Array.isArray(m.parts) && m.parts.length > 0) {
-        return m;
+        return { role, parts: m.parts };
       }
       if (typeof m.content === 'string') {
         return {
-          ...m,
-          role: m.role || 'user',
+          role,
           parts: [{ type: 'text', text: m.content }],
         };
       }
       if (Array.isArray(m.content)) {
-        return { ...m, role: m.role || 'user', parts: m.content };
+        return { role, parts: m.content as UIMessage['parts'] };
       }
       return {
-        ...m,
-        role: m.role || 'user',
+        role,
         parts: [{ type: 'text', text: '' }],
       };
     });
@@ -202,11 +219,12 @@ RESPONSE & TOKEN RULES:
   }
 
   async generateStream(
-    messages: any[],
+    messages: AiChatMessageInput[],
     modelName = 'gemini-2.5-flash',
     userContext: UserSecurityContext,
     provider = 'google',
-  ): Promise<any> {
+  ): Promise<StreamPipeResult> {
+    void provider;
     const aiClient = await this.getAiClientForTenant(userContext.tenantId);
     const activeModel = this.resolveModelName(modelName);
 
@@ -217,7 +235,7 @@ RESPONSE & TOKEN RULES:
         tools,
       });
 
-      const result = await streamText({
+      const result = streamText({
         model: aiClient(activeModel),
         messages: coreMessages,
         temperature: 0.7,
@@ -227,27 +245,29 @@ RESPONSE & TOKEN RULES:
       });
 
       return result;
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const message = getErrorMessage(error);
       console.error('[AI CHAT ERROR] generateStream failed:', error);
       return {
-        pipeUIMessageStreamToResponse: async (res: any) => {
+        pipeUIMessageStreamToResponse: (
+          res: NodeJS.WritableStream & { statusCode?: number },
+        ) => {
           if (res.statusCode === 200) {
             res.statusCode = 500;
           }
-          res.end(
-            JSON.stringify({ error: error?.message || error.toString() }),
-          );
+          res.end(JSON.stringify({ error: message }));
         },
       };
     }
   }
 
   async generateText(
-    messages: any[],
+    messages: AiChatMessageInput[],
     modelName = 'gemini-2.5-flash',
     userContext: UserSecurityContext,
     provider = 'google',
   ): Promise<string> {
+    void provider;
     const aiClient = await this.getAiClientForTenant(userContext.tenantId);
     const activeModel = this.resolveModelName(modelName);
 
@@ -268,11 +288,11 @@ RESPONSE & TOKEN RULES:
       });
 
       return result.text;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('[AI CHAT ERROR] generateText failed:', error);
       throw new InternalServerErrorException(
         'Failed to generate AI text',
-        error?.toString(),
+        getErrorMessage(error),
       );
     }
   }

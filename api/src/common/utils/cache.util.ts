@@ -7,7 +7,7 @@ interface LocalCacheEntry<T> {
 
 const MAX_LOCAL_CACHE_ENTRIES = 500;
 const L1_BURST_TTL_SECONDS = 2; // Short micro-window to deduplicate burst traffic across sibling instances
-const localCache = new Map<string, LocalCacheEntry<any>>();
+const localCache = new Map<string, LocalCacheEntry<unknown>>();
 
 /**
  * Safely insert an entry into local memory with LRU + TTL eviction and strict size capping.
@@ -28,9 +28,9 @@ function setLocalCacheEntry<T>(
     }
     // If still at capacity, evict the oldest entry (LRU)
     if (localCache.size >= MAX_LOCAL_CACHE_ENTRIES) {
-      const oldestKey = localCache.keys().next().value;
-      if (oldestKey) {
-        localCache.delete(oldestKey);
+      const oldestEntry = localCache.keys().next();
+      if (!oldestEntry.done) {
+        localCache.delete(oldestEntry.value);
       }
     }
   }
@@ -147,12 +147,13 @@ export async function invalidateCacheKeys(keys: string[]): Promise<void> {
  * Invalidate multiple cache keys matching a prefix in local in-memory cache.
  * Note: Does NOT scan Redis keyspace to prevent O(N) blocking.
  */
-export async function invalidateCachePrefix(prefix: string): Promise<void> {
+export function invalidateCachePrefix(prefix: string): Promise<void> {
   for (const k of localCache.keys()) {
     if (k.startsWith(prefix)) {
       localCache.delete(k);
     }
   }
+  return Promise.resolve();
 }
 
 /**

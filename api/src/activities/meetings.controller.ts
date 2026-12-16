@@ -14,6 +14,7 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { SupabaseAuthGuard } from '../auth/supabase.guard';
 import { TenantGuard } from '../auth/tenant.guard';
+import type { TenantRequest } from '../common/types/request.types';
 import { CreateMeetingDto } from './dto/create-meeting.dto';
 import { UpdateMeetingDto } from './dto/update-meeting.dto';
 import { MeetingsService } from './services/meetings.service';
@@ -26,7 +27,7 @@ export class MeetingsController {
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES', 'EMPLOYEE')
   async getMeetings(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
@@ -41,7 +42,10 @@ export class MeetingsController {
 
   @Post()
   @Roles('ADMIN', 'MANAGER', 'SALES', 'EMPLOYEE')
-  async createMeeting(@Req() req: any, @Body() body: CreateMeetingDto) {
+  async createMeeting(
+    @Req() req: TenantRequest,
+    @Body() body: CreateMeetingDto,
+  ) {
     const data = await this.meetingsService.createMeeting(
       req.tenantId,
       req.user,
@@ -53,7 +57,7 @@ export class MeetingsController {
   @Put(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES', 'EMPLOYEE')
   async updateMeeting(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body() body: UpdateMeetingDto,
   ) {
@@ -68,7 +72,7 @@ export class MeetingsController {
 
   @Delete(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES', 'EMPLOYEE')
-  async deleteMeeting(@Req() req: any, @Param('id') id: string) {
+  async deleteMeeting(@Req() req: TenantRequest, @Param('id') id: string) {
     await this.meetingsService.deleteMeeting(req.tenantId, req.user, id);
     return {
       success: true,

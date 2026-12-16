@@ -2,11 +2,14 @@ import { SecurityGovernanceService } from '../super-admin/services/security-gove
 
 describe('P7 Security Governance Service Suite', () => {
   let governanceService: SecurityGovernanceService;
-  let mockPrisma: any;
-  let mockSecOps: any;
-  let mockIntegrity: any;
-  let mockArchive: any;
-  let mockIncidents: any;
+  let mockPrisma: { $queryRaw: jest.Mock };
+  let mockSecOps: {
+    getSecurityHealth: jest.Mock;
+    getSecurityConfig: jest.Mock;
+  };
+  let mockIntegrity: Record<string, unknown>;
+  let mockArchive: Record<string, unknown>;
+  let mockIncidents: { getSecurityCenterStatus: jest.Mock };
 
   beforeEach(() => {
     mockPrisma = {
@@ -33,12 +36,13 @@ describe('P7 Security Governance Service Suite', () => {
       }),
     };
 
+    type GovArgs = ConstructorParameters<typeof SecurityGovernanceService>;
     governanceService = new SecurityGovernanceService(
-      mockPrisma,
-      mockSecOps,
-      mockIntegrity,
-      mockArchive,
-      mockIncidents,
+      mockPrisma as unknown as GovArgs[0],
+      mockSecOps as unknown as GovArgs[1],
+      mockIntegrity as unknown as GovArgs[2],
+      mockArchive as unknown as GovArgs[3],
+      mockIncidents as unknown as GovArgs[4],
     );
   });
 

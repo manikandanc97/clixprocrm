@@ -1,5 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const isIsolatedRun = process.env.PLAYWRIGHT_ISOLATED === '1';
+const testPort = isIsolatedRun ? 3100 : 3000;
+const testBaseUrl = `http://localhost:${testPort}`;
+
 export default defineConfig({
   testDir: './tests',
 
@@ -15,13 +19,16 @@ export default defineConfig({
   /* One worker for deterministic session stability */
   workers: 1,
 
-  /* HTML Report */
-  reporter: 'html',
+  /* Deterministic console status plus an artifact that never auto-opens. */
+  reporter: [
+    ['line'],
+    ['html', { open: 'never' }],
+  ],
 
   /* Shared settings */
   use: {
     /* Your local Next.js app */
-    baseURL: 'http://localhost:3000',
+    baseURL: testBaseUrl,
 
     /* Capture screenshot only when test fails */
     screenshot: 'only-on-failure',
@@ -47,24 +54,39 @@ export default defineConfig({
 
   /* Browser Projects */
   projects: [
-    { name: 'setup', testMatch: /.*\.setup\.ts/, teardown: 'teardown' },
-    { name: 'teardown', testMatch: /.*global\.teardown\.ts/ },
     {
       name: 'chromium',
-      dependencies: ['setup'],
-      testIgnore: [/.*\.setup\.ts/, /.*global\.teardown\.ts/],
       use: {
         ...devices['Desktop Chrome'],
-        storageState: 'playwright/.auth/user.json',
+        ...(isIsolatedRun
+          ? { storageState: { cookies: [], origins: [] } }
+          : { storageState: 'playwright/.auth/user.json' }),
       },
     },
   ],
 
   /* Automatically start Next.js before tests */
   webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
+    command: isIsolatedRun
+      ? `node node_modules/next/dist/bin/next build && node node_modules/next/dist/bin/next start -p ${testPort}`
+      : `node node_modules/next/dist/bin/next dev -p ${testPort}`,
+    url: testBaseUrl,
+    reuseExistingServer: false,
     timeout: 120 * 1000,
+    env: {
+      NEXT_PUBLIC_API_URL: 'http://127.0.0.1:3999/api',
+      CRM_API_BASE_URL: 'http://127.0.0.1:3999/api',
+      NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+      SUPABASE_URL: 'http://127.0.0.1:54321',
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'isolated-test-anon-key',
+      SUPABASE_ANON_KEY: 'isolated-test-anon-key',
+      SUPABASE_SERVICE_KEY: 'isolated-test-service-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'isolated-test-service-key',
+      NEXT_PUBLIC_SITE_URL: testBaseUrl,
+      NEXT_PUBLIC_APP_URL: testBaseUrl,
+      GOOGLE_API_KEY: '',
+      GEMINI_API_KEY: '',
+      GOOGLE_GENERATIVE_AI_API_KEY: '',
+    },
   },
 });

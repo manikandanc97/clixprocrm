@@ -6,9 +6,10 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { SupportTicketStatus } from '@prisma/client';
+import { Prisma, SupportTicketStatus } from '@prisma/client';
 import * as nodemailer from 'nodemailer';
 import { StorageService } from '../../common/services/storage.service';
+import { getErrorMessage } from '../../common/types/error.types';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmailQueueProducer } from '../../queue/producers/email-queue.producer';
@@ -61,9 +62,9 @@ export class SupportService {
   async sendSupportTicket(
     subject: string,
     category: string,
-    priority: 'Low' | 'Medium' | 'High' | 'Critical' | string,
+    priority: 'Low' | 'Medium' | 'High' | 'Critical' | (string & {}),
     description: string,
-    diagnostics: any,
+    diagnostics: Record<string, unknown> | undefined,
     attachments: { filename: string; content: Buffer; contentType?: string }[],
     authenticatedContext?: {
       userId: string;
@@ -77,17 +78,25 @@ export class SupportService {
     const ticketId = `CP-SUP-${year}-${randomNum}`;
     const estimatedResponseTime = calculateEstimatedResponseTime(priority);
 
-    const userId =
-      authenticatedContext?.userId || diagnostics?.userId || 'system';
+    const diagUserId =
+      typeof diagnostics?.userId === 'string' ? diagnostics.userId : undefined;
+    const diagEmail =
+      typeof diagnostics?.email === 'string' ? diagnostics.email : undefined;
+    const diagName =
+      typeof diagnostics?.currentUserName === 'string'
+        ? diagnostics.currentUserName
+        : undefined;
+    const diagTenantId =
+      typeof diagnostics?.tenantId === 'string'
+        ? diagnostics.tenantId
+        : undefined;
+
+    const userId = authenticatedContext?.userId || diagUserId || 'system';
     const userEmail =
-      authenticatedContext?.userEmail ||
-      diagnostics?.email ||
-      'support@clixprocrm.com';
+      authenticatedContext?.userEmail || diagEmail || 'support@clixprocrm.com';
     const userName =
-      authenticatedContext?.userName ||
-      diagnostics?.currentUserName ||
-      'Workspace Member';
-    const tenantId = authenticatedContext?.tenantId || diagnostics?.tenantId;
+      authenticatedContext?.userName || diagName || 'Workspace Member';
+    const tenantId = authenticatedContext?.tenantId || diagTenantId;
 
     const mappedPriority = mapPriorityToEnum(priority);
     let createdRecord: SupportTicketRecord;
@@ -119,9 +128,9 @@ export class SupportService {
               fileType: uploaded.fileType,
               storagePath: uploaded.storagePath,
             });
-          } catch (uploadErr: any) {
+          } catch (uploadErr: unknown) {
             this.logger.warn(
-              `Storage upload warning for ${att.filename}: ${uploadErr?.message || uploadErr}`,
+              `Storage upload warning for ${att.filename}: ${getErrorMessage(uploadErr)}`,
             );
             uploadedAttachments.push({
               fileName: att.filename,
@@ -156,7 +165,7 @@ export class SupportService {
               priority: mappedPriority,
               status: SupportTicketStatus.OPEN,
               description,
-              diagnostics: diagnostics || {},
+              diagnostics: (diagnostics ?? {}) as Prisma.InputJsonValue,
               estimatedResponseTime,
               messages: {
                 create: {
@@ -211,9 +220,9 @@ export class SupportService {
             attachmentsCount: attachments.length,
           },
         });
-      } catch (auditErr: any) {
+      } catch (auditErr: unknown) {
         this.logger.warn(
-          `Failed to create sealed audit log for ticket ${ticketId}: ${auditErr?.message || auditErr}`,
+          `Failed to create sealed audit log for ticket ${ticketId}: ${getErrorMessage(auditErr)}`,
         );
       }
 
@@ -248,9 +257,9 @@ export class SupportService {
               );
             }
           }
-        } catch (notifErr: any) {
+        } catch (notifErr: unknown) {
           this.logger.warn(
-            `Failed to dispatch Super Admin notification for ticket ${ticketId}: ${notifErr?.message || notifErr}`,
+            `Failed to dispatch Super Admin notification for ticket ${ticketId}: ${getErrorMessage(notifErr)}`,
           );
         }
       }
@@ -289,9 +298,9 @@ export class SupportService {
           attachmentsCount: attachments.length,
         });
         return { ticketId, estimatedResponseTime, ticket: createdRecord };
-      } catch (queueErr: any) {
+      } catch (queueErr: unknown) {
         this.logger.warn(
-          `Failed to enqueue support ticket email for ${ticketId}, attempting direct send: ${queueErr?.message || queueErr}`,
+          `Failed to enqueue support ticket email for ${ticketId}, attempting direct send: ${getErrorMessage(queueErr)}`,
         );
       }
     }
@@ -321,9 +330,9 @@ export class SupportService {
           html: htmlContent,
           attachments,
         });
-      } catch (mailError: any) {
+      } catch (mailError: unknown) {
         this.logger.error(
-          `Failed to deliver support email for ticket ${ticketId}: ${mailError?.message || mailError}`,
+          `Failed to deliver support email for ticket ${ticketId}: ${getErrorMessage(mailError)}`,
         );
       }
     } else {
@@ -553,7 +562,7 @@ export class SupportService {
         'OPEN' | 'IN_PROGRESS' | 'WAITING_FOR_USER' | 'RESOLVED' | 'CLOSED';
     },
     tenantId?: string,
-    userRole?: any,
+    userRole?: unknown,
     isSuperAdmin = false,
   ): Promise<SupportTicketRecord> {
     if (!this.prisma) {
@@ -565,7 +574,7 @@ export class SupportService {
     return this.prisma.withTenantContext(
       { tenantId: contextTenantId, userId, isSuperAdmin },
       async (tx) => {
-        const ticketWhere: any = {
+        const ticketWhere: Prisma.SupportTicketWhereInput = {
           OR: [{ id: ticketId }, { ticketNumber: ticketId }],
         };
         if (tenantId && !isSuperAdmin) {
@@ -608,7 +617,7 @@ export class SupportService {
           );
         }
 
-        const updatePayload: any = {
+        const updatePayload: Prisma.SupportTicketUpdateInput = {
           updatedAt: new Date(),
         };
 
@@ -678,9 +687,9 @@ export class SupportService {
               updatedFields: Object.keys(updatePayload),
             },
           });
-        } catch (auditErr: any) {
+        } catch (auditErr: unknown) {
           this.logger.warn(
-            `Failed to create audit log for updated ticket: ${auditErr?.message || auditErr}`,
+            `Failed to create audit log for updated ticket: ${getErrorMessage(auditErr)}`,
           );
         }
 
@@ -693,7 +702,7 @@ export class SupportService {
     ticketId: string,
     userId: string,
     tenantId?: string,
-    userRole?: any,
+    userRole?: unknown,
     isSuperAdmin = false,
   ): Promise<{ success: boolean; id: string; ticketNumber: string }> {
     if (!this.prisma) {
@@ -705,7 +714,7 @@ export class SupportService {
     return this.prisma.withTenantContext(
       { tenantId: contextTenantId, userId, isSuperAdmin },
       async (tx) => {
-        const ticketWhere: any = {
+        const ticketWhere: Prisma.SupportTicketWhereInput = {
           OR: [{ id: ticketId }, { ticketNumber: ticketId }],
         };
         if (tenantId && !isSuperAdmin) {
@@ -780,9 +789,9 @@ export class SupportService {
               subject: ticket.subject,
             },
           });
-        } catch (auditErr: any) {
+        } catch (auditErr: unknown) {
           this.logger.warn(
-            `Failed to create audit log for deleted ticket: ${auditErr?.message || auditErr}`,
+            `Failed to create audit log for deleted ticket: ${getErrorMessage(auditErr)}`,
           );
         }
 

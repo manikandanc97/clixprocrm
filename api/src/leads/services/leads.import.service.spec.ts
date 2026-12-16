@@ -1,12 +1,23 @@
 import { EncryptionService } from '../../common/encryption/encryption.service';
+import { SubscriptionEntitlementService } from '../../common/plans/subscription-entitlement.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import { LeadsImportService } from './leads.import.service';
 
 describe('LeadsImportService Suite', () => {
   let service: LeadsImportService;
-  let mockPrisma: any;
-  let mockTx: any;
+  let mockPrisma: { withTenantContext: jest.Mock };
+  let mockTx: {
+    company: { findFirst: jest.Mock; findMany: jest.Mock; create: jest.Mock };
+    lead: {
+      findFirst: jest.Mock;
+      findMany: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    auditLog: { create: jest.Mock };
+  };
   let mockEncService: EncryptionService;
-  let mockEntitlementService: any;
+  let mockEntitlementService: { assertWithinLimit: jest.Mock };
 
   beforeEach(() => {
     mockTx = {
@@ -27,27 +38,29 @@ describe('LeadsImportService Suite', () => {
     };
 
     mockPrisma = {
-      withTenantContext: jest.fn(async (ctx, cb) => cb(mockTx)),
+      withTenantContext: jest.fn(
+        (_ctx: unknown, cb: (tx: typeof mockTx) => unknown) => cb(mockTx),
+      ),
     };
 
     mockEncService = {
-      hash: jest.fn((v) => (v ? `hash_${v}` : v)),
-      encrypt: jest.fn((v) => (v ? `enc_${v}` : v)),
-      decrypt: jest.fn((v) => (v ? v.replace('enc_', '') : v)),
-      encryptWithHash: jest.fn((v) => ({
+      hash: jest.fn((v: string | null) => (v ? `hash_${v}` : v)),
+      encrypt: jest.fn((v: string | null) => (v ? `enc_${v}` : v)),
+      decrypt: jest.fn((v: string | null) => (v ? v.replace('enc_', '') : v)),
+      encryptWithHash: jest.fn((v: string | null) => ({
         encrypted: v ? `enc_${v}` : null,
         hash: v ? `hash_${v}` : null,
       })),
-    } as any;
+    } as unknown as EncryptionService;
 
     mockEntitlementService = {
       assertWithinLimit: jest.fn().mockResolvedValue(undefined),
     };
 
     service = new LeadsImportService(
-      mockPrisma,
+      mockPrisma as unknown as PrismaService,
       mockEncService,
-      mockEntitlementService,
+      mockEntitlementService as unknown as SubscriptionEntitlementService,
     );
   });
 
@@ -205,7 +218,7 @@ describe('LeadsImportService Suite', () => {
         name: 'enc_Updated User',
         phone: 'enc_+999999999',
         value: 1200,
-      }),
+      }) as unknown,
     });
   });
 
@@ -227,7 +240,7 @@ describe('LeadsImportService Suite', () => {
       data: expect.objectContaining({
         name: 'enc_Duplicated User',
         email: 'enc_existing@example.com',
-      }),
+      }) as unknown,
     });
   });
 

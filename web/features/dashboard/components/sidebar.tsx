@@ -2,8 +2,9 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
-import { LifeBuoy, Sparkles } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { LifeBuoy, ShieldCheck, Sparkles } from "lucide-react";
 import { useSidebar } from "@/features/dashboard/components/SidebarContext";
 import { useAuth } from "@/features/auth/components/auth-provider";
 import { useWorkspace } from "@/shared/hooks/use-settings";
@@ -13,6 +14,52 @@ import { BaseSidebar, BaseSidebarContent } from "@/shared/components/sidebar/Bas
 import { NavAnimatedIcon } from "@/shared/components/sidebar/NavAnimatedIcon";
 import { ClixProIcon } from "@/shared/ui/logo";
 import { PlanBadgePopover } from "@/shared/components/PlanBadgePopover";
+import { returnToSuperAdmin } from "@/shared/lib/auth/super-admin-switch";
+
+function SuperAdminReturnFooterItem({
+  collapsed = false,
+  onReturn,
+}: {
+  collapsed?: boolean;
+  onReturn: () => void;
+}) {
+  if (collapsed) {
+    return (
+      <TooltipProvider delayDuration={0}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={onReturn}
+              className="relative flex flex-col items-center justify-center py-2 px-1 rounded-xl transition-all duration-200 outline-none text-primary hover:bg-primary/10 cursor-pointer"
+            >
+              <ShieldCheck className="w-[18px] h-[18px] shrink-0" />
+              <span className="text-[9.5px] leading-tight mt-1 font-medium truncate max-w-[58px]">Admin</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent
+            side="right"
+            sideOffset={14}
+            className="rounded-lg px-3 py-1.5 font-semibold text-xs shadow-xl z-50"
+          >
+            Return to Super Admin
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onReturn}
+      className="relative w-full flex items-center gap-3 px-3 py-2 rounded-xl transition-all duration-200 text-[13px] font-semibold text-primary bg-primary/10 hover:bg-primary/15 outline-none cursor-pointer"
+    >
+      <ShieldCheck className="w-[18px] h-[18px] shrink-0" />
+      <span className="flex-1 text-left truncate">Return to Super Admin</span>
+    </button>
+  );
+}
 
 function HelpFooterItem({
   isHelpActive,
@@ -187,9 +234,22 @@ function UpgradeFooterItem({
 
 export function SidebarContent({ isMobile = false }: { isMobile?: boolean }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const { isCollapsed, toggleSidebar } = useSidebar();
   const { user, access } = useAuth();
+  const isSuperAdmin =
+    user?.isSuperAdmin === true ||
+    user?.role?.toUpperCase() === "SUPER_ADMIN" ||
+    user?.role?.toUpperCase() === "SUPER ADMIN";
+
+  const handleReturnToSuperAdmin = () => {
+    returnToSuperAdmin({
+      queryClient,
+      navigate: (href) => router.push(href),
+    });
+  };
   const { data: workspace } = useWorkspace();
   const { groups: menuGroups } = usePlatformNavigation();
 
@@ -214,6 +274,7 @@ export function SidebarContent({ isMobile = false }: { isMobile?: boolean }) {
 
   const footerElement = (
     <div className="flex flex-col gap-1 w-full">
+      {isSuperAdmin && <SuperAdminReturnFooterItem onReturn={handleReturnToSuperAdmin} />}
       {hasHelpAccess && <HelpFooterItem isHelpActive={isHelpActive} />}
       <UpgradeFooterItem isUpgradeActive={isUpgradeActive} />
     </div>
@@ -221,6 +282,7 @@ export function SidebarContent({ isMobile = false }: { isMobile?: boolean }) {
 
   const collapsedFooterElement = (
     <div className="flex flex-col gap-1 w-full">
+      {isSuperAdmin && <SuperAdminReturnFooterItem collapsed onReturn={handleReturnToSuperAdmin} />}
       {hasHelpAccess && <HelpFooterItem isHelpActive={isHelpActive} collapsed />}
       <UpgradeFooterItem isUpgradeActive={isUpgradeActive} collapsed />
     </div>
@@ -253,7 +315,20 @@ export default function Sidebar() {
   const { data: workspace } = useWorkspace();
   const { groups: menuGroups } = usePlatformNavigation();
   const pathname = usePathname();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const searchParams = useSearchParams();
+  const isSuperAdmin =
+    user?.isSuperAdmin === true ||
+    user?.role?.toUpperCase() === "SUPER_ADMIN" ||
+    user?.role?.toUpperCase() === "SUPER ADMIN";
+
+  const handleReturnToSuperAdmin = () => {
+    returnToSuperAdmin({
+      queryClient,
+      navigate: (href) => router.push(href),
+    });
+  };
 
   const companyName = workspace?.name || user?.companyName || "Clixpro Workspace";
   const companyLogo = workspace?.logo ?? user?.companyLogo;
@@ -276,6 +351,7 @@ export default function Sidebar() {
 
   const footerElement = (
     <div className="flex flex-col gap-1 w-full">
+      {isSuperAdmin && <SuperAdminReturnFooterItem onReturn={handleReturnToSuperAdmin} />}
       {hasHelpAccess && <HelpFooterItem isHelpActive={isHelpActive} />}
       <UpgradeFooterItem isUpgradeActive={isUpgradeActive} />
     </div>
@@ -283,6 +359,7 @@ export default function Sidebar() {
 
   const collapsedFooterElement = (
     <div className="flex flex-col gap-1 w-full">
+      {isSuperAdmin && <SuperAdminReturnFooterItem collapsed onReturn={handleReturnToSuperAdmin} />}
       {hasHelpAccess && <HelpFooterItem isHelpActive={isHelpActive} collapsed />}
       <UpgradeFooterItem isUpgradeActive={isUpgradeActive} collapsed />
     </div>

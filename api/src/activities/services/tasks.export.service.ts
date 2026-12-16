@@ -2,6 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { Prisma, TaskPriority, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
+export interface TaskExportQuery {
+  ids?: string;
+  search?: string;
+  status?: string;
+  priority?: string;
+  assignedToId?: string;
+}
+
 /**
  * @file activities/services/tasks.export.service.ts
  * CSV export generation and audit logging for Tasks.
@@ -10,7 +18,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 export class TasksExportService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async exportTasks(tenantId: string, userId: string, query: any) {
+  async exportTasks(tenantId: string, userId: string, query: TaskExportQuery) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const where: Prisma.TaskWhereInput = {
         tenantId,
@@ -56,9 +64,14 @@ export class TasksExportService {
         'Created At',
       ];
 
-      const escapeCSV = (value: any): string => {
+      const escapeCSV = (value: unknown): string => {
         if (value === null || value === undefined) return '';
-        let stringValue = String(value);
+        let stringValue =
+          typeof value === 'string'
+            ? value
+            : typeof value === 'number' || typeof value === 'boolean'
+              ? String(value)
+              : JSON.stringify(value);
         if (/^[=+\-@]/.test(stringValue)) {
           stringValue = "'" + stringValue;
         }
@@ -100,7 +113,10 @@ export class TasksExportService {
           userId,
           action: 'EXPORT_TASKS',
           module: 'TASKS',
-          details: { count: tasks.length, filters: query },
+          details: {
+            count: tasks.length,
+            filters: { ...query },
+          },
         },
       });
 

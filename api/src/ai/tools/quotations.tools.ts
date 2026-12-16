@@ -1,7 +1,9 @@
+import { Prisma, QuotationStatus } from '@prisma/client';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { PERMISSION_MODULES } from '../../common/role-permissions.constants';
+import { getErrorMessage } from '../../common/types/error.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiSecurityService, UserSecurityContext } from '../ai-security.service';
 
@@ -21,7 +23,7 @@ export function buildQuotationsTools(
     getQuotations: tool({
       description:
         'Get a list of quotations visible to the user. Optionally filter by status.',
-      parameters: z.object({
+      inputSchema: z.object({
         limit: z
           .number()
           .optional()
@@ -67,8 +69,10 @@ export function buildQuotationsTools(
           const visibilityFilter =
             aiSecurityService.getQuotationsVisibilityFilter(userContext);
 
-          const whereClause: any = { ...visibilityFilter };
-          if (status) whereClause.status = status;
+          const whereClause: Prisma.QuotationWhereInput = {
+            ...visibilityFilter,
+          };
+          if (status) whereClause.status = status as QuotationStatus;
 
           const quotations = await prisma.withTenantContext(
             { tenantId: userContext.tenantId },
@@ -101,16 +105,17 @@ export function buildQuotationsTools(
             status: q.status,
             validTill: q.validTill ? q.validTill.toISOString() : null,
           }));
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
-          return { error: 'Failed to fetch quotations.', details: e.message };
+          return { error: 'Failed to fetch quotations.', details: message };
         }
       },
-    } as any),
+    }),
   };
 }

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { toNumber } from '../../common/utils/crm-formatters.util';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -130,7 +131,7 @@ export class PlatformDashboardService {
           id: string;
           action: string;
           module: string;
-          details: any;
+          details: Prisma.JsonValue;
           createdAt: Date;
           tenantId: string;
           userId: string | null;
@@ -640,7 +641,7 @@ export class PlatformDashboardService {
       tenantHealth,
       planDistribution,
       recentOrganizations: enrichedRecentOrgs,
-      recentAuditLogs: recentAuditLogs.map((log: any) => ({
+      recentAuditLogs: recentAuditLogs.map((log) => ({
         id: log.id,
         action: log.action,
         module: log.module || 'System',

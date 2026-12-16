@@ -13,6 +13,10 @@ import {
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
 import {
+  assertAuthenticatedRequest,
+  type SuperAdminRequest,
+} from '../../common/types/request.types';
+import {
   CreatePlatformPlanDto,
   UpdatePlatformPlanDto,
 } from '../dto/platform-plans.dto';
@@ -30,8 +34,12 @@ export class PlatformPlansController {
   }
 
   @Post()
-  async createPlan(@Body() body: CreatePlatformPlanDto, @Req() req: any) {
-    const actorId = req.user?.id || req.user?.sub;
+  async createPlan(
+    @Body() body: CreatePlatformPlanDto,
+    @Req() req: SuperAdminRequest,
+  ) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const plan = await this.platformPlansService.createPlan(body, actorId);
     return { success: true, plan, message: 'Plan created successfully.' };
   }
@@ -40,9 +48,10 @@ export class PlatformPlansController {
   async updatePlan(
     @Param('id') planId: string,
     @Body() body: UpdatePlatformPlanDto,
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
-    const actorId = req.user?.id || req.user?.sub;
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const updated = await this.platformPlansService.updatePlan(
       planId,
       body,
@@ -56,8 +65,12 @@ export class PlatformPlansController {
   }
 
   @Patch(':id/archive')
-  async archivePlan(@Param('id') planId: string, @Req() req: any) {
-    const actorId = req.user?.id || req.user?.sub;
+  async archivePlan(
+    @Param('id') planId: string,
+    @Req() req: SuperAdminRequest,
+  ) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const updated = await this.platformPlansService.archivePlan(
       planId,
       actorId,
@@ -70,8 +83,9 @@ export class PlatformPlansController {
   }
 
   @Delete(':id')
-  async deletePlan(@Param('id') planId: string, @Req() req: any) {
-    const actorId = req.user?.id || req.user?.sub;
+  async deletePlan(@Param('id') planId: string, @Req() req: SuperAdminRequest) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const result = await this.platformPlansService.deletePlan(planId, actorId);
     return { success: true, ...result, message: 'Plan deleted successfully.' };
   }

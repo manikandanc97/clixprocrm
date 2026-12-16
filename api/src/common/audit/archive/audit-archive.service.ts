@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { getErrorMessage } from '../../../common/types/error.types';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
   ArchiveIntegrityResult,
@@ -72,6 +73,10 @@ export class AuditArchiveService implements OnModuleInit {
     this.provider = customProvider;
   }
 
+  getProvider(): AuditArchiveProvider {
+    return this.provider;
+  }
+
   /**
    * Asynchronously processes pending audit outbox entries with exponential backoff.
    * Safe to call from scheduled background workers or post-commit dispatchers.
@@ -81,19 +86,17 @@ export class AuditArchiveService implements OnModuleInit {
   ): Promise<{ processed: number; succeeded: number; failed: number }> {
     const now = new Date();
 
-    const pendingItems = await (this.prisma as any).auditArchiveOutbox.findMany(
-      {
-        where: {
-          status: 'PENDING',
-          nextAttemptAt: { lte: now },
-        },
-        take: batchSize,
-        include: {
-          auditLog: true,
-        },
-        orderBy: { nextAttemptAt: 'asc' },
+    const pendingItems = await this.prisma.auditArchiveOutbox.findMany({
+      where: {
+        status: 'PENDING',
+        nextAttemptAt: { lte: now },
       },
-    );
+      take: batchSize,
+      include: {
+        auditLog: true,
+      },
+      orderBy: { nextAttemptAt: 'asc' },
+    });
 
     let succeeded = 0;
     let failed = 0;
@@ -102,7 +105,7 @@ export class AuditArchiveService implements OnModuleInit {
       const log = item.auditLog;
       if (!log) {
         // Orphaned outbox item
-        await (this.prisma as any).auditArchiveOutbox.update({
+        await this.prisma.auditArchiveOutbox.update({
           where: { id: item.id },
           data: {
             status: 'FAILED',
@@ -114,7 +117,7 @@ export class AuditArchiveService implements OnModuleInit {
       }
 
       if (item.attempts >= this.maxAttempts) {
-        await (this.prisma as any).auditArchiveOutbox.update({
+        await this.prisma.auditArchiveOutbox.update({
           where: { id: item.id },
           data: {
             status: 'FAILED',
@@ -139,7 +142,7 @@ export class AuditArchiveService implements OnModuleInit {
         const head = await this.provider.headObject(objectKey);
         if (head.exists && head.recordHash === log.recordHash) {
           // Object already archived with matching hash
-          await (this.prisma as any).auditArchiveOutbox.update({
+          await this.prisma.auditArchiveOutbox.update({
             where: { id: item.id },
             data: {
               status: 'ARCHIVED',
@@ -178,7 +181,7 @@ export class AuditArchiveService implements OnModuleInit {
           this.retentionDays,
         );
 
-        await (this.prisma as any).auditArchiveOutbox.update({
+        await this.prisma.auditArchiveOutbox.update({
           where: { id: item.id },
           data: {
             status: 'ARCHIVED',
@@ -189,26 +192,27 @@ export class AuditArchiveService implements OnModuleInit {
         });
 
         succeeded++;
-      } catch (err: any) {
+      } catch (err: unknown) {
         failed++;
         const currentAttempts = item.attempts + 1;
         // Exponential backoff: 1 min, 2 min, 4 min, 8 min, 16 min... capped at 60 mins
         const delayMinutes = Math.min(60, Math.pow(2, currentAttempts - 1));
         const nextAttemptAt = new Date(Date.now() + delayMinutes * 60 * 1000);
+        const errMessage = getErrorMessage(err);
 
-        await (this.prisma as any).auditArchiveOutbox.update({
+        await this.prisma.auditArchiveOutbox.update({
           where: { id: item.id },
           data: {
             attempts: currentAttempts,
             lastAttemptAt: new Date(),
             nextAttemptAt,
-            lastError: err?.message || 'External storage archive failure',
+            lastError: errMessage || 'External storage archive failure',
             status: currentAttempts >= this.maxAttempts ? 'FAILED' : 'PENDING',
           },
         });
 
         this.logger.warn(
-          `Archive attempt ${currentAttempts} for auditLogId ${log.id} failed: ${err?.message || err}. Next attempt at ${nextAttemptAt.toISOString()}`,
+          `Archive attempt ${currentAttempts} for auditLogId ${log.id} failed: ${errMessage}. Next attempt at ${nextAttemptAt.toISOString()}`,
         );
       }
     }
@@ -308,11 +312,9 @@ export class AuditArchiveService implements OnModuleInit {
    */
   async runScheduledIntegrityCheck(): Promise<{
     healthy: boolean;
-    details: any;
+    details: { checkedRecentArchived: number; errors: number };
   }> {
-    const recentArchived = await (
-      this.prisma as any
-    ).auditArchiveOutbox.findMany({
+    const recentArchived = await this.prisma.auditArchiveOutbox.findMany({
       where: { status: 'ARCHIVED' },
       orderBy: { archivedAt: 'desc' },
       take: 25,
@@ -351,16 +353,16 @@ export class AuditArchiveService implements OnModuleInit {
     const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
 
     const [pending, archived, failed, stale] = await Promise.all([
-      (this.prisma as any).auditArchiveOutbox.count({
+      this.prisma.auditArchiveOutbox.count({
         where: { status: 'PENDING' },
       }),
-      (this.prisma as any).auditArchiveOutbox.count({
+      this.prisma.auditArchiveOutbox.count({
         where: { status: 'ARCHIVED' },
       }),
-      (this.prisma as any).auditArchiveOutbox.count({
+      this.prisma.auditArchiveOutbox.count({
         where: { status: 'FAILED' },
       }),
-      (this.prisma as any).auditArchiveOutbox.count({
+      this.prisma.auditArchiveOutbox.count({
         where: {
           status: { in: ['PENDING', 'PROCESSING'] },
           createdAt: { lt: thirtyMinutesAgo },

@@ -1,9 +1,27 @@
-import { SupportTicketPriority } from '@prisma/client';
+import {
+  Prisma,
+  SupportTicketPriority,
+  SupportTicketStatus,
+} from '@prisma/client';
 import { SupportTicketRecord } from '../interfaces/support.interface';
 
-export function escapeHtml(str: any): string {
+export function escapeHtml(str: unknown): string {
   if (str === null || str === undefined) return '';
-  return String(str)
+  let raw: string;
+  if (typeof str === 'string') {
+    raw = str;
+  } else if (
+    typeof str === 'number' ||
+    typeof str === 'boolean' ||
+    typeof str === 'bigint'
+  ) {
+    raw = String(str);
+  } else if (typeof str === 'object') {
+    raw = JSON.stringify(str);
+  } else {
+    raw = '';
+  }
+  return raw
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -34,22 +52,71 @@ export function mapEnumToPriority(
   }
 }
 
-export function extractRoleString(roleInput: any): string {
+export function extractRoleString(roleInput: unknown): string {
   if (!roleInput) return '';
   if (typeof roleInput === 'string') return roleInput;
   if (typeof roleInput === 'object') {
-    return roleInput.name || roleInput.role || roleInput.title || '';
+    const obj = roleInput as {
+      name?: unknown;
+      role?: unknown;
+      title?: unknown;
+    };
+    if (typeof obj.name === 'string') return obj.name;
+    if (typeof obj.role === 'string') return obj.role;
+    if (typeof obj.title === 'string') return obj.title;
+    return '';
   }
-  return String(roleInput);
+  return typeof roleInput === 'number' || typeof roleInput === 'boolean'
+    ? String(roleInput)
+    : '';
+}
+
+export interface SupportTicketMessageInput {
+  id: string;
+  message: string;
+  createdAt: Date | string;
+  isStaff: boolean;
+  isInternal?: boolean;
+  sender?: { name?: string | null; email?: string | null } | null;
+}
+
+export interface SupportTicketAttachmentInput {
+  fileName: string;
+  fileSize: number;
+  fileType: string;
+  fileUrl: string;
+}
+
+export interface SupportTicketInput {
+  id: string;
+  ticketNumber: string;
+  createdById?: string | null;
+  createdBy?: {
+    id?: string;
+    email?: string | null;
+    name?: string | null;
+  } | null;
+  tenantId?: string;
+  subject: string;
+  category: string;
+  priority: SupportTicketPriority;
+  status: SupportTicketStatus;
+  description: string;
+  diagnostics?: Prisma.JsonValue | Record<string, unknown> | null;
+  estimatedResponseTime?: string | null;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+  messages?: SupportTicketMessageInput[];
+  attachments?: SupportTicketAttachmentInput[];
 }
 
 export function formatTicketOutput(
-  ticket: any,
+  ticket: SupportTicketInput,
   includeInternal = false,
 ): SupportTicketRecord {
   const replies = (ticket.messages || [])
-    .filter((m: any) => includeInternal || !m.isInternal)
-    .map((m: any) => ({
+    .filter((m) => includeInternal || !m.isInternal)
+    .map((m) => ({
       id: m.id,
       author:
         m.sender?.name ||
@@ -67,7 +134,7 @@ export function formatTicketOutput(
       isInternal: m.isInternal || false,
     }));
 
-  const attachments = (ticket.attachments || []).map((a: any) => ({
+  const attachments = (ticket.attachments || []).map((a) => ({
     filename: a.fileName,
     size: a.fileSize,
     contentType: a.fileType,

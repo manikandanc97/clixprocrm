@@ -19,9 +19,7 @@ describe('Phase 9: SupabaseAuthGuard Architecture & Characterization', () => {
     expect(typeof supabaseGuardExports.invalidatePlatformConfigCacheAsync).toBe(
       'function',
     );
-    expect(typeof supabaseGuardExports.invalidateSessionCache).toBe(
-      'function',
-    );
+    expect(typeof supabaseGuardExports.invalidateSessionCache).toBe('function');
     expect(typeof supabaseGuardExports.invalidateSessionCacheAsync).toBe(
       'function',
     );
@@ -41,7 +39,9 @@ describe('Phase 9: SupabaseAuthGuard Architecture & Characterization', () => {
       }),
     ).toBe('tok-123');
 
-    const encodedCookie = encodeURIComponent(JSON.stringify(['cookie-tok-456']));
+    const encodedCookie = encodeURIComponent(
+      JSON.stringify(['cookie-tok-456']),
+    );
     expect(
       extractBearerOrCookieToken({
         headers: { cookie: `sb-abc123-auth-token=${encodedCookie}` },

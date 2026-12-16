@@ -1,3 +1,4 @@
+import helmet from '@fastify/helmet';
 import { Controller, Get, Module } from '@nestjs/common';
 import {
   FastifyAdapter,
@@ -31,29 +32,32 @@ describe('Security Headers - @fastify/helmet Registration', () => {
     );
 
     // Register helmet exactly as configured in main.ts
-    await app.register(require('@fastify/helmet'), {
-      contentSecurityPolicy: {
-        directives: {
-          defaultSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", 'data:', 'https:'],
-          scriptSrc: ["'self'"],
-          connectSrc: ["'self'", 'https:'],
+    await app.register(
+      helmet as unknown as Parameters<typeof app.register>[0],
+      {
+        contentSecurityPolicy: {
+          directives: {
+            defaultSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            imgSrc: ["'self'", 'data:', 'https:'],
+            scriptSrc: ["'self'"],
+            connectSrc: ["'self'", 'https:'],
+          },
+        },
+        crossOriginResourcePolicy: { policy: 'cross-origin' },
+        hsts: {
+          maxAge: 31536000,
+          includeSubDomains: true,
+          preload: true,
+        },
+        frameguard: {
+          action: 'sameorigin',
+        },
+        referrerPolicy: {
+          policy: 'strict-origin-when-cross-origin',
         },
       },
-      crossOriginResourcePolicy: { policy: 'cross-origin' },
-      hsts: {
-        maxAge: 31536000,
-        includeSubDomains: true,
-        preload: true,
-      },
-      frameguard: {
-        action: 'sameorigin',
-      },
-      referrerPolicy: {
-        policy: 'strict-origin-when-cross-origin',
-      },
-    });
+    );
 
     await app.init();
     await app.getHttpAdapter().getInstance().ready();

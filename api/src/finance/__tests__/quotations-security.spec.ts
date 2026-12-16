@@ -1,10 +1,16 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthorizationCacheService } from '../../auth/authorization/authorization-cache.service';
 import { AuthorizationGuard } from '../../auth/authorization/authorization.guard';
 import { AuthorizationService } from '../../auth/authorization/authorization.service';
 import { UserAuthContext } from '../../auth/authorization/authorization-types';
+import { EncryptionService } from '../../common/encryption/encryption.service';
 import { StorageService } from '../../common/services/storage.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import { QuotationsController } from '../controllers/quotations.controller';
 import { QuotationsService } from '../services/quotations.service';
 
@@ -12,11 +18,33 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
   let service: QuotationsService;
   let authService: AuthorizationService;
   let authGuard: AuthorizationGuard;
-  let controller: QuotationsController;
   let storageService: StorageService;
-  let mockPrisma: any;
-  let mockTx: any;
-  let mockEnc: any;
+  let mockPrisma: {
+    withTenantContext: jest.Mock;
+    tenant: { findUnique: jest.Mock };
+    recordShare: { findFirst: jest.Mock; findMany: jest.Mock };
+    teamMember: { findMany: jest.Mock };
+    team: { findMany: jest.Mock };
+  };
+  let mockTx: {
+    quotation: {
+      findFirst: jest.Mock;
+      findMany: jest.Mock;
+      count: jest.Mock;
+      groupBy: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    lead: { findFirst: jest.Mock };
+    customer: { findFirst: jest.Mock };
+    deal: { findFirst: jest.Mock };
+    tenantUser: { findFirst: jest.Mock; findMany: jest.Mock };
+    team: { findFirst: jest.Mock; findMany: jest.Mock };
+    branch: { findFirst: jest.Mock };
+    tenant: { findUnique: jest.Mock };
+  };
+  let mockEnc: { encrypt: jest.Mock; decrypt: jest.Mock };
   let cacheService: AuthorizationCacheService;
 
   const salesUser: UserAuthContext = {
@@ -52,7 +80,9 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
     mockPrisma = {
       withTenantContext: jest
         .fn()
-        .mockImplementation((_opts: any, cb: any) => cb(mockTx)),
+        .mockImplementation(
+          (_opts: unknown, cb: (tx: typeof mockTx) => unknown) => cb(mockTx),
+        ),
       tenant: {
         findUnique: jest.fn().mockResolvedValue({ currency: 'INR' }),
       },
@@ -70,16 +100,18 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
     };
 
     cacheService = new AuthorizationCacheService();
-    authService = new AuthorizationService(mockPrisma, cacheService);
+    authService = new AuthorizationService(
+      mockPrisma as unknown as PrismaService,
+      cacheService,
+    );
     authGuard = new AuthorizationGuard(new Reflector(), authService);
     storageService = new StorageService();
     service = new QuotationsService(
-      mockPrisma,
-      mockEnc,
+      mockPrisma as unknown as PrismaService,
+      mockEnc as unknown as EncryptionService,
       authService,
       storageService,
     );
-    controller = new QuotationsController(service);
   });
 
   function mockUserPermissions(
@@ -105,8 +137,12 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
         { module: 'crm:quotations:view', scope: 'OWN', hasAccess: true },
       ]);
 
-      const context: any = {
-        getHandler: () => QuotationsController.prototype.createQuotation,
+      const context = {
+        getHandler: () =>
+          Reflect.get(
+            QuotationsController.prototype,
+            'createQuotation',
+          ) as () => unknown,
         getClass: () => QuotationsController,
         switchToHttp: () => ({
           getRequest: () => ({
@@ -115,7 +151,7 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
             userRole: { name: 'SALES', isActive: true },
           }),
         }),
-      };
+      } as unknown as ExecutionContext;
 
       await expect(authGuard.canActivate(context)).rejects.toThrow(
         ForbiddenException,
@@ -176,7 +212,7 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
         service.updateQuotationStatus(
           'tenant-a',
           'quote-in-tenant-b',
-          { status: 'APPROVED' as any },
+          { status: 'APPROVED' },
           salesUser,
         ),
       ).rejects.toThrow(NotFoundException);
@@ -197,12 +233,16 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
 
       await service.getQuotations('tenant-a', 1, 10, '', salesUser);
 
-      const findManyArg = mockTx.quotation.findMany.mock.calls[0][0];
+      const findManyArg = (
+        mockTx.quotation.findMany.mock.calls[0] as unknown[]
+      )[0] as { where: { tenantId: string; OR: unknown[] } };
       expect(findManyArg.where.tenantId).toBe('tenant-a');
       expect(findManyArg.where.OR).toEqual([{ assignedToId: 'user-sales-1' }]);
       expect(JSON.stringify(findManyArg.where)).not.toContain('ownerId');
 
-      const groupByArg = mockTx.quotation.groupBy.mock.calls[0][0];
+      const groupByArg = (
+        mockTx.quotation.groupBy.mock.calls[0] as unknown[]
+      )[0] as { where: { OR: unknown[] } };
       expect(groupByArg.where.OR).toEqual([{ assignedToId: 'user-sales-1' }]);
     });
 
@@ -376,7 +416,7 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
             client: 'Acme',
             leadId: 'lead-1',
             assignedToId: 'outsider-user',
-          } as any,
+          } as Parameters<typeof service.createQuotation>[1],
           salesUser,
         ),
       ).rejects.toThrow(ForbiddenException);
@@ -432,7 +472,13 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
         data: [{ name: 'crm-private-documents' }],
         error: null,
       });
-      (storageService as any).supabaseClient = {
+      (
+        storageService as unknown as {
+          supabaseClient: {
+            storage: { listBuckets: jest.Mock; from: jest.Mock };
+          };
+        }
+      ).supabaseClient = {
         storage: {
           listBuckets: listBucketsMock,
           from: jest.fn().mockReturnValue({ upload: uploadMock }),
@@ -450,7 +496,7 @@ describe('Quotations Security & Authorization (Phase 1)', () => {
       expect(res.storagePath).toMatch(
         /^tenants\/tenant-a\/quotations\/quote-1\/\d+_quote\.pdf$/,
       );
-      expect((res as any).storageUrl).toBeUndefined();
+      expect('storageUrl' in res).toBe(false);
     });
   });
 });

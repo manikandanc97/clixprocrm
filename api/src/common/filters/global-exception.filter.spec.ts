@@ -3,8 +3,8 @@ import { GlobalExceptionFilter } from './global-exception.filter';
 
 describe('GlobalExceptionFilter Security - Production Error Masking', () => {
   let filter: GlobalExceptionFilter;
-  let mockResponse: any;
-  let mockRequest: any;
+  let mockResponse: { status: jest.Mock; send: jest.Mock };
+  let mockRequest: { url: string };
   let mockHost: ArgumentsHost;
 
   beforeEach(() => {
@@ -21,7 +21,7 @@ describe('GlobalExceptionFilter Security - Production Error Masking', () => {
         getResponse: () => mockResponse,
         getRequest: () => mockRequest,
       }),
-    } as any;
+    } as unknown as ArgumentsHost;
   });
 
   it('P2: Masks 500 internal server errors, SQL queries, and stack details in responses', () => {
@@ -43,7 +43,7 @@ describe('GlobalExceptionFilter Security - Production Error Masking', () => {
       }),
     );
     // Ensure raw SQL leak is NOT present in response
-    const sentPayload = mockResponse.send.mock.calls[0][0];
+    const sentPayload = (mockResponse.send.mock.calls[0] as unknown[])[0];
     expect(JSON.stringify(sentPayload)).not.toContain('Raw SQL ERROR');
     expect(JSON.stringify(sentPayload)).not.toContain('password_hash');
   });

@@ -132,17 +132,12 @@ export class SecurityGovernanceService {
       process.env.AWS_SECRET_ACCESS_KEY
     );
 
-    const isRedisConfigured = !!(
-      (process.env.UPSTASH_REDIS_REST_URL || process.env.REDIS_URL) &&
-      (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.REDIS_TOKEN)
-    );
-
     // Verify RLS dynamically
     let isRlsVerified = true;
     try {
-      if (typeof (this.prisma as any)?.$queryRaw === 'function') {
-        const rlsCheck: any[] =
-          (await (this.prisma as any).$queryRaw`
+      if (typeof this.prisma?.$queryRaw === 'function') {
+        const rlsCheck =
+          (await this.prisma.$queryRaw<Array<{ cnt: number }>>`
           SELECT COUNT(*)::int as cnt
           FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -472,7 +467,7 @@ export class SecurityGovernanceService {
    */
   async getRlsGovernance() {
     try {
-      const hasQueryRaw = typeof (this.prisma as any)?.$queryRaw === 'function';
+      const hasQueryRaw = typeof this.prisma?.$queryRaw === 'function';
       let rlsRows: Array<{
         relname: string;
         relrowsecurity: boolean;
@@ -481,7 +476,13 @@ export class SecurityGovernanceService {
 
       if (hasQueryRaw) {
         rlsRows =
-          (await (this.prisma as any).$queryRaw`
+          (await this.prisma.$queryRaw<
+            Array<{
+              relname: string;
+              relrowsecurity: boolean;
+              relforcerowsecurity: boolean;
+            }>
+          >`
             SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -534,8 +535,10 @@ export class SecurityGovernanceService {
         },
         verifiedAt: new Date().toISOString(),
       };
-    } catch (err: any) {
-      this.logger.warn(`RLS catalog query fallback: ${err?.message || err}`);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `RLS catalog query fallback: ${err instanceof Error ? err.message : String(err)}`,
+      );
       const tableReports = this.TENANT_SCOPED_TABLES.map((table) => ({
         table,
         rlsEnabled: false,

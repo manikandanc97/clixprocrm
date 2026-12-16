@@ -9,7 +9,14 @@ describe('P6 Security Alerting & Redis Deduplication Suite', () => {
 
   describe('1. Alert Sanitization & Payload Verification', () => {
     it('dispatches structured critical security alert without leaking secrets', async () => {
-      const loggerSpy = jest.spyOn((alertService as any).logger, 'error');
+      const loggerSpy = jest.spyOn(
+        (
+          alertService as unknown as {
+            logger: { error: (...a: unknown[]) => void };
+          }
+        ).logger,
+        'error',
+      );
 
       await alertService.dispatchAlert({
         type: 'AUDIT_HASH_MISMATCH',

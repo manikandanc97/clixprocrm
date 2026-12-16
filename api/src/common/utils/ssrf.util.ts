@@ -1,6 +1,7 @@
 import * as dns from 'dns';
 import * as net from 'net';
 import { URL } from 'url';
+import { getErrorMessage } from '../types/error.types';
 
 /**
  * Checks if an IPv4 address is in a private, loopback, link-local, or reserved range.
@@ -152,7 +153,10 @@ export async function validateSafeUrlForFetch(
         resolve({ safe: true });
       });
     });
-  } catch (e: any) {
-    return { safe: false, reason: `Invalid URL format: ${e?.message || e}` };
+  } catch (e: unknown) {
+    return {
+      safe: false,
+      reason: `Invalid URL format: ${getErrorMessage(e)}`,
+    };
   }
 }

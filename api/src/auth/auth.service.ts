@@ -1,15 +1,14 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
   forwardRef,
 } from '@nestjs/common';
-import * as crypto from 'crypto';
+import { createClient } from '@supabase/supabase-js';
+import { getErrorMessage } from '../common/types/error.types';
 import { SubscriptionEntitlementService } from '../common/plans/subscription-entitlement.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -39,6 +38,7 @@ import {
   setCachedUserProfileAsync,
 } from './auth-profile-cache.util';
 import { getUserAndTenantVersions } from './distributed-auth-cache.util';
+import type { AuthenticatedUser } from './supabase-guard-cache.util';
 
 export { invalidateGetMeCache };
 
@@ -56,11 +56,45 @@ export class AuthService {
     private readonly entitlementService?: SubscriptionEntitlementService,
   ) {}
 
+  private async resolveSuperAdminOwnMembership(userId: string) {
+    try {
+      if (typeof this.prisma.withTenantContext === 'function') {
+        return await this.prisma.withTenantContext({ userId }, async (tx) => {
+          if (typeof tx.tenantUser?.findFirst !== 'function') {
+            return null;
+          }
+          return tx.tenantUser.findFirst({
+            where: { userId, status: 'ACTIVE' },
+            include: {
+              role: { include: { permissions: true } },
+              tenant: true,
+            },
+          });
+        });
+      }
+      if (typeof this.prisma.tenantUser?.findFirst === 'function') {
+        return await this.prisma.tenantUser.findFirst({
+          where: { userId, status: 'ACTIVE' },
+          include: {
+            role: { include: { permissions: true } },
+            tenant: true,
+          },
+        });
+      }
+      return null;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to resolve Super Admin own-company membership: ${err instanceof Error ? err.message : 'unknown error'}`,
+      );
+      return null;
+    }
+  }
+
   async getMe(
     userId: string,
     tenantId?: string,
     email?: string,
-    userHint?: any,
+    userHint?: Partial<AuthenticatedUser>,
   ) {
     const cached = await getCachedUserProfileAsync(userId, tenantId);
     if (cached) {
@@ -69,10 +103,19 @@ export class AuthService {
 
     const preFetchVersions = await getUserAndTenantVersions(userId, tenantId);
 
-    // 0. Fast-path: If userHint from SupabaseAuthGuard is already DB-verified Super Admin, build profile immediately (0ms)
+    // 0. Fast-path: If userHint from SupabaseAuthGuard is already DB-verified Super Admin, resolve own-company membership and build profile
     const hintCandidate = userHint?.dbUser || userHint;
     if (hintCandidate && hintCandidate.isSuperAdmin) {
-      const result = buildSuperAdminProfile(hintCandidate);
+      const ownMembership = await this.resolveSuperAdminOwnMembership(
+        hintCandidate.id || userId,
+      );
+      const result = buildSuperAdminProfile(
+        {
+          ...hintCandidate,
+          id: hintCandidate.id || userId,
+        },
+        ownMembership,
+      );
       await setCachedUserProfileAsync(
         userId,
         tenantId,
@@ -82,7 +125,7 @@ export class AuthService {
       return result;
     }
 
-    // Fast-path: check if user is Super Admin via lean query to avoid expensive membership/role/tenant joins
+    // Fast-path: check if user is Super Admin via lean query to avoid expensive joins for non-super-admins
     const leanUser = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -98,7 +141,10 @@ export class AuthService {
     });
 
     if (leanUser?.isSuperAdmin) {
-      const result = buildSuperAdminProfile(leanUser);
+      const ownMembership = await this.resolveSuperAdminOwnMembership(
+        leanUser.id || userId,
+      );
+      const result = buildSuperAdminProfile(leanUser, ownMembership);
       await setCachedUserProfileAsync(
         userId,
         tenantId,
@@ -159,13 +205,16 @@ export class AuthService {
     }
 
     // 1. Super Admin platform special case: does not depend on tenant memberships
-    if (user && (user as any).isSuperAdmin) {
+    if (user && user.isSuperAdmin) {
       if (user.status !== 'ACTIVE') {
         throw new ForbiddenException(
           'Your platform administrator account is suspended.',
         );
       }
-      const result = buildSuperAdminProfile(user);
+      const result = buildSuperAdminProfile(
+        user,
+        user.memberships?.[0] ?? null,
+      );
       await setCachedUserProfileAsync(
         userId,
         tenantId,
@@ -213,7 +262,7 @@ export class AuthService {
 
     if (tenantId) {
       const requestedMembership = user.memberships.find(
-        (m: any) => m.tenantId === tenantId,
+        (m) => m.tenantId === tenantId,
       );
       if (!requestedMembership) {
         throw new ForbiddenException('Invalid or unauthorized tenant');
@@ -221,7 +270,7 @@ export class AuthService {
     }
 
     const membership = tenantId
-      ? user.memberships.find((m: any) => m.tenantId === tenantId)
+      ? user.memberships.find((m) => m.tenantId === tenantId)
       : user.memberships[0];
 
     if (!membership || !membership.role) {
@@ -236,16 +285,14 @@ export class AuthService {
     }
 
     const result = buildTenantUserProfile(user, membership);
-    await setCachedUserProfileAsync(
-      userId,
-      tenantId,
-      result,
-      preFetchVersions,
-    );
+    await setCachedUserProfileAsync(userId, tenantId, result, preFetchVersions);
     return result;
   }
 
-  async updateMe(userId: string, data: any) {
+  async updateMe(
+    userId: string,
+    data: { name?: string; phone?: string | null; avatar?: string | null },
+  ) {
     invalidateGetMeCache(userId);
     const updated = await this.prisma.user.update({
       where: { id: userId },
@@ -315,9 +362,9 @@ export class AuthService {
             queued: true,
           };
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.logger.warn(
-          `[MEDIA QUEUE] Failed to enqueue avatar media job; falling back to synchronous processing: ${err?.message || err}`,
+          `[MEDIA QUEUE] Failed to enqueue avatar media job; falling back to synchronous processing: ${getErrorMessage(err)}`,
         );
       }
     }
@@ -368,7 +415,10 @@ export class AuthService {
     return getPendingInvitationsForEmailHelper(this.prisma, email);
   }
 
-  async previewInvitationByToken(rawToken: string, authenticatedEmail?: string) {
+  async previewInvitationByToken(
+    rawToken: string,
+    authenticatedEmail?: string,
+  ) {
     return previewInvitationByTokenHelper(
       this.prisma,
       rawToken,
@@ -457,7 +507,7 @@ export class AuthService {
         // Complete workspace-level permanent deletion in a single atomic transaction
         await this.prisma.withTenantContext(
           { tenantId, isSuperAdmin: true, timeout: 30000 },
-          async (tx: any) => {
+          async (tx) => {
             await executeAdminWorkspaceDeletionTransaction(
               tx,
               tenantId,
@@ -469,7 +519,7 @@ export class AuthService {
         // Normal non-admin user deletion: Remove user's membership and personal records only
         await this.prisma.withTenantContext(
           { tenantId, timeout: 30000 },
-          async (tx: any) => {
+          async (tx) => {
             await executeMemberAccountDeletionTransaction(
               tx,
               tenantId,
@@ -495,15 +545,14 @@ export class AuthService {
           process.env.SUPABASE_SERVICE_ROLE_KEY ||
           process.env.SUPABASE_ANON_KEY;
         if (isUUID && supabaseUrl && supabaseKey) {
-          const { createClient } = require('@supabase/supabase-js');
           const supabaseAdmin = createClient(supabaseUrl, supabaseKey, {
             auth: { autoRefreshToken: false, persistSession: false },
           });
           await supabaseAdmin.auth.admin.deleteUser(userId);
         }
-      } catch (authErr: any) {
+      } catch (authErr: unknown) {
         this.logger.warn(
-          `Supabase Auth admin deleteUser warning for userId: ${userId}: ${authErr?.message || authErr}`,
+          `Supabase Auth admin deleteUser warning for userId: ${userId}: ${getErrorMessage(authErr)}`,
         );
       }
 
@@ -511,7 +560,9 @@ export class AuthService {
       await invalidateGetMeCacheAsync(userId);
       try {
         await invalidateUserTenantCacheAsync(userId);
-      } catch (_) {}
+      } catch {
+        // Ignore cache invalidation errors after committed deletion
+      }
 
       this.logger.log(
         `Account deletion transaction committed successfully for tenantId: ${tenantId}, userId: ${userId}`,
@@ -522,9 +573,9 @@ export class AuthService {
         message:
           'Your account and workspace data have been permanently deleted.',
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       this.logger.error(
-        `Account deletion transaction failed for tenantId: ${tenantId}, userId: ${userId}: ${error?.message || error}`,
+        `Account deletion transaction failed for tenantId: ${tenantId}, userId: ${userId}: ${getErrorMessage(error)}`,
       );
       throw new BadRequestException(
         'Account deletion failed. No data was deleted. Please try again.',

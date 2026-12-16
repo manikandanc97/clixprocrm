@@ -2,9 +2,10 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { UserStatus } from '@prisma/client';
+import { Prisma, UserStatus } from '@prisma/client';
 import { invalidateGetMeCacheAsync } from '../../auth/auth-profile-cache.util';
 import {
   invalidateSessionCacheAsync,
@@ -15,6 +16,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
 export class PlatformUsersService {
+  private readonly logger = new Logger(PlatformUsersService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async listUsers(query: {
@@ -28,7 +31,7 @@ export class PlatformUsersService {
     const limit = Math.max(1, Math.min(query.limit || 20, 1000));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.UserWhereInput = {};
 
     if (query.search) {
       where.OR = [
@@ -265,14 +268,18 @@ export class PlatformUsersService {
     }
 
     // Atomic Transfer in a single transaction with advisory lock
-    const result = await this.prisma.$transaction(
+    await this.prisma.$transaction(
       async (tx) => {
         // Advisory lock on platform admin transfer
         try {
           await tx.$executeRawUnsafe(
             `SELECT pg_advisory_xact_lock(hashtext('platform_super_admin_transfer'));`,
           );
-        } catch {}
+        } catch (err: unknown) {
+          this.logger.debug(
+            `Advisory lock skipped: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
 
         // 1. Demote old Super Admin
         const demoted = await tx.user.update({
@@ -333,7 +340,11 @@ export class PlatformUsersService {
          WHERE id = $1::uuid;`,
         targetUserId,
       );
-    } catch {}
+    } catch (err: unknown) {
+      this.logger.debug(
+        `Supabase auth.users metadata sync skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     // Immediate cache invalidation for both accounts
     await Promise.all([
@@ -545,7 +556,11 @@ export class PlatformUsersService {
         `DELETE FROM auth.users WHERE id = $1::uuid;`,
         id,
       );
-    } catch {}
+    } catch (err: unknown) {
+      this.logger.debug(
+        `Supabase auth.users delete skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     // 10. Cache invalidation
     await Promise.all([

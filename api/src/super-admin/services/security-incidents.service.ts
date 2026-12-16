@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { AuditLoggerService } from '../../common/audit/audit-logger.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -57,7 +58,7 @@ export class SecurityIncidentsService {
 
     const incidentNumber = this.generateIncidentNumber();
 
-    const incident = await (this.prisma as any).securityIncident.create({
+    const incident = await this.prisma.securityIncident.create({
       data: {
         incidentNumber,
         title: dto.title.trim(),
@@ -102,7 +103,7 @@ export class SecurityIncidentsService {
     const limit = Math.min(50, Math.max(1, Number(params.limit) || 20));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.SecurityIncidentWhereInput = {};
     if (params.severity && params.severity !== 'ALL') {
       where.severity = params.severity;
     }
@@ -122,8 +123,8 @@ export class SecurityIncidentsService {
     }
 
     const [total, items] = await Promise.all([
-      (this.prisma as any).securityIncident.count({ where }),
-      (this.prisma as any).securityIncident.findMany({
+      this.prisma.securityIncident.count({ where }),
+      this.prisma.securityIncident.findMany({
         where,
         orderBy: { detectedAt: 'desc' },
         skip,
@@ -146,7 +147,7 @@ export class SecurityIncidentsService {
    * Retrieves single incident details.
    */
   async getIncidentById(id: string) {
-    const incident = await (this.prisma as any).securityIncident.findUnique({
+    const incident = await this.prisma.securityIncident.findUnique({
       where: { id },
     });
     if (!incident) {
@@ -161,7 +162,7 @@ export class SecurityIncidentsService {
   async acknowledgeIncident(id: string, actorId: string) {
     const existing = await this.getIncidentById(id);
 
-    const updated = await (this.prisma as any).securityIncident.update({
+    const updated = await this.prisma.securityIncident.update({
       where: { id },
       data: {
         status: existing.status === 'OPEN' ? 'INVESTIGATING' : existing.status,
@@ -207,7 +208,7 @@ export class SecurityIncidentsService {
     const now = new Date();
 
     const isResolving = status === 'RESOLVED';
-    const updated = await (this.prisma as any).securityIncident.update({
+    const updated = await this.prisma.securityIncident.update({
       where: { id },
       data: {
         status,
@@ -270,22 +271,22 @@ export class SecurityIncidentsService {
       lockedTenants,
       platformState,
     ] = await Promise.all([
-      (this.prisma as any).securityIncident.count({
+      this.prisma.securityIncident.count({
         where: { status: { in: ['OPEN', 'INVESTIGATING', 'CONTAINED'] } },
       }),
-      (this.prisma as any).securityIncident.count({
+      this.prisma.securityIncident.count({
         where: {
           severity: 'CRITICAL',
           status: { in: ['OPEN', 'INVESTIGATING', 'CONTAINED'] },
         },
       }),
-      (this.prisma as any).user.count({
+      this.prisma.user.count({
         where: { securityStatus: 'LOCKED' },
       }),
-      (this.prisma as any).tenant.count({
+      this.prisma.tenant.count({
         where: { securityStatus: 'LOCKED' },
       }),
-      (this.prisma as any).platformSecurityState.findUnique({
+      this.prisma.platformSecurityState.findUnique({
         where: { id: 'global' },
       }),
     ]);

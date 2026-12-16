@@ -1,14 +1,39 @@
-import {
-  ConflictException,
-  ForbiddenException,
-} from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { createHash } from 'crypto';
+import type { PrismaService } from '../prisma/prisma.service';
+import type { PublicRequest } from '../common/types/request.types';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 
 describe('Google-Only Auth, Single-Company Membership & Invitations', () => {
-  let mockPrisma: any;
-  let mockBranding: any;
+  type AuthArgs = ConstructorParameters<typeof AuthService>;
+  type CtrlArgs = ConstructorParameters<typeof AuthController>;
+  let mockPrisma: {
+    user: {
+      findUnique: jest.Mock;
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    tenant: {
+      findUnique: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    role: { create: jest.Mock };
+    rolePermission: { createMany: jest.Mock };
+    tenantUser: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
+    invitation: {
+      findMany: jest.Mock;
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    platformConfig: { findUnique: jest.Mock };
+    auditLog: { create: jest.Mock };
+    withTenantContext: jest.Mock;
+  };
+  let mockBranding: { processAndUploadLogo: jest.Mock };
   let authService: AuthService;
   let authController: AuthController;
 
@@ -26,9 +51,12 @@ describe('Google-Only Auth, Single-Company Membership & Invitations', () => {
         update: jest.fn(),
       },
       role: {
-        create: jest.fn().mockImplementation(({ data }) =>
-          Promise.resolve({ id: `role-${data.name}`, ...data }),
-        ),
+        create: jest
+          .fn()
+          .mockImplementation(
+            ({ data }: { data: { name: string } & Record<string, unknown> }) =>
+              Promise.resolve({ id: `role-${data.name}`, ...data }),
+          ),
       },
       rolePermission: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -50,15 +78,26 @@ describe('Google-Only Auth, Single-Company Membership & Invitations', () => {
       auditLog: {
         create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
       },
-      withTenantContext: jest.fn().mockImplementation((_ctx, cb) => cb(mockPrisma)),
+      withTenantContext: jest
+        .fn()
+        .mockImplementation(
+          (_ctx: unknown, cb: (tx: typeof mockPrisma) => unknown) =>
+            cb(mockPrisma),
+        ),
     };
 
     mockBranding = {
       processAndUploadLogo: jest.fn(),
     };
 
-    authService = new AuthService(mockPrisma, mockBranding);
-    authController = new AuthController(authService, {} as any);
+    authService = new AuthService(
+      mockPrisma as unknown as PrismaService,
+      mockBranding as unknown as AuthArgs[1],
+    );
+    authController = new AuthController(
+      authService,
+      {} as unknown as CtrlArgs[1],
+    );
   });
 
   it('rejects password endpoints when ENFORCE_GOOGLE_ONLY_AUTH=true', async () => {
@@ -66,10 +105,12 @@ describe('Google-Only Auth, Single-Company Membership & Invitations', () => {
     process.env.ENFORCE_GOOGLE_ONLY_AUTH = 'true';
     try {
       await expect(
-        authController.loginRateLimit({ headers: {} }, { email: 'a@b.com' }),
+        authController.loginRateLimit({ headers: {} } as PublicRequest, {
+          email: 'a@b.com',
+        }),
       ).rejects.toThrow(ForbiddenException);
       await expect(
-        authController.registerRateLimit({ headers: {} }, {}),
+        authController.registerRateLimit({ headers: {} } as PublicRequest),
       ).rejects.toThrow(ForbiddenException);
     } finally {
       process.env.ENFORCE_GOOGLE_ONLY_AUTH = prev;
@@ -158,22 +199,22 @@ describe('Google-Only Auth, Single-Company Membership & Invitations', () => {
           userId: 'u-owner',
           isOrgOwner: true,
           status: 'ACTIVE',
-        }),
+        }) as unknown,
       }),
     );
     expect(mockPrisma.role.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ name: 'Developer' }),
+        data: expect.objectContaining({ name: 'Developer' }) as unknown,
       }),
     );
     expect(mockPrisma.role.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ name: 'UI/UX Designer' }),
+        data: expect.objectContaining({ name: 'UI/UX Designer' }) as unknown,
       }),
     );
     expect(mockPrisma.role.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ name: 'Digital Marketer' }),
+        data: expect.objectContaining({ name: 'Digital Marketer' }) as unknown,
       }),
     );
   });
@@ -268,7 +309,7 @@ describe('Google-Only Auth, Single-Company Membership & Invitations', () => {
           designation: 'Lead Designer',
           isOrgOwner: false,
           status: 'ACTIVE',
-        }),
+        }) as unknown,
       }),
     );
 

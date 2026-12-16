@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AuditArchiveService } from '../archive/audit-archive.service';
 import { AuditLogSealInput, verifyRecordHash } from '../audit-crypto.util';
@@ -69,7 +70,7 @@ export class AuditIntegrityMonitorService {
     tenantId?: string | null;
   }): Promise<IntegrityReport> {
     const scope = params.tenantId ? `tenant:${params.tenantId}` : 'platform';
-    const where: any = {};
+    const where: Prisma.AuditLogWhereInput = {};
 
     if (params.tenantId !== undefined) {
       where.tenantId = params.tenantId;
@@ -96,8 +97,7 @@ export class AuditIntegrityMonitorService {
     const now = Date.now();
     const futureToleranceMs = this.timestampToleranceMinutes * 60 * 1000;
 
-    for (const rawRecord of records) {
-      const record: any = rawRecord;
+    for (const record of records) {
       const createdAtMs = new Date(record.createdAt).getTime();
 
       // 1. Clock / Timestamp Anomaly Check
@@ -210,9 +210,7 @@ export class AuditIntegrityMonitorService {
     const staleThreshold = new Date(
       Date.now() - this.staleThresholdMinutes * 60 * 1000,
     );
-    const staleOutboxItems = await (
-      this.prisma as any
-    ).auditArchiveOutbox.findMany({
+    const staleOutboxItems = await this.prisma.auditArchiveOutbox.findMany({
       where: {
         status: { in: ['PENDING', 'PROCESSING'] },
         createdAt: { lte: staleThreshold },
@@ -221,9 +219,7 @@ export class AuditIntegrityMonitorService {
     });
     const staleOutboxRecords = staleOutboxItems.length;
 
-    const failedOutboxItems = await (
-      this.prisma as any
-    ).auditArchiveOutbox.findMany({
+    const failedOutboxItems = await this.prisma.auditArchiveOutbox.findMany({
       where: { status: 'FAILED' },
       take: 50,
     });

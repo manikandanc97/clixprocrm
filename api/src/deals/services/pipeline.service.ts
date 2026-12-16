@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { DealStage } from '@prisma/client';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import {
   calculateTrend,
@@ -111,7 +112,7 @@ export class PipelineService {
         for (const [stage, ids] of stageBulkUpdates.entries()) {
           await tx.deal.updateMany({
             where: { id: { in: ids }, tenantId },
-            data: { stage: stage as any },
+            data: { stage: stage as DealStage },
           });
         }
 
@@ -125,7 +126,9 @@ export class PipelineService {
                 where: { id: u.id },
                 data: {
                   ...(u.name !== undefined ? { name: u.name } : {}),
-                  ...(u.stage !== undefined ? { stage: u.stage as any } : {}),
+                  ...(u.stage !== undefined
+                    ? { stage: u.stage as DealStage }
+                    : {}),
                 },
               }),
             ),
@@ -255,7 +258,9 @@ export class PipelineService {
           if (dec && dec !== nameToDecrypt) {
             displayName = deal.name.endsWith(' Deal') ? `${dec} Deal` : dec;
           }
-        } catch (_) {}
+        } catch {
+          /* preserve original displayName on legacy decrypt fallback */
+        }
 
         // If name still looks encrypted (long string, no spaces in the base part), use lead name or company
         if (
@@ -268,13 +273,17 @@ export class PipelineService {
             leadName = deal.lead?.name
               ? this.enc.decrypt(deal.lead.name) || ''
               : '';
-          } catch (_) {}
+          } catch {
+            /* preserve empty leadName fallback */
+          }
           let leadCompany = '';
           try {
             leadCompany = deal.lead?.company
               ? this.enc.decrypt(deal.lead.company) || ''
               : '';
-          } catch (_) {}
+          } catch {
+            /* preserve empty leadCompany fallback */
+          }
           displayName = leadCompany || leadName || displayCompany || 'Deal';
           if (deal.name.endsWith(' Deal') && !displayName.endsWith(' Deal'))
             displayName += ' Deal';

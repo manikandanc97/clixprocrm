@@ -4,7 +4,11 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { SupportTicketPriority, SupportTicketStatus } from '@prisma/client';
+import {
+  Prisma,
+  SupportTicketPriority,
+  SupportTicketStatus,
+} from '@prisma/client';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -36,7 +40,7 @@ export class PlatformSupportTicketsService {
       const limit = Math.max(1, Math.min(Number(query.limit) || 20, 100));
       const skip = (page - 1) * limit;
 
-      const where: any = {};
+      const where: Prisma.SupportTicketWhereInput = {};
 
       if (query.status && query.status !== 'ALL') {
         where.status = query.status as SupportTicketStatus;
@@ -61,7 +65,7 @@ export class PlatformSupportTicketsService {
 
       if (query.search && query.search.trim()) {
         const term = query.search.trim();
-        const searchConditions: any[] = [
+        const searchConditions: Prisma.SupportTicketWhereInput[] = [
           { ticketNumber: { contains: term, mode: 'insensitive' } },
           { subject: { contains: term, mode: 'insensitive' } },
           { description: { contains: term, mode: 'insensitive' } },
@@ -80,7 +84,9 @@ export class PlatformSupportTicketsService {
         where.OR = searchConditions;
       }
 
-      let orderBy: any = [{ createdAt: 'desc' }];
+      let orderBy: Prisma.SupportTicketOrderByWithRelationInput[] = [
+        { createdAt: 'desc' },
+      ];
       if (query.sortBy) {
         const direction = query.sortOrder === 'asc' ? 'asc' : 'desc';
         if (query.sortBy === 'ticketNumber' || query.sortBy === 'tNo') {
@@ -219,7 +225,7 @@ export class PlatformSupportTicketsService {
       }
 
       // Add message
-      const createdMessage = await tx.supportTicketMessage.create({
+      await tx.supportTicketMessage.create({
         data: {
           ticketId: ticket.id,
           senderId: adminUserId,
@@ -264,9 +270,9 @@ export class PlatformSupportTicketsService {
             message.trim().slice(0, 120),
             'support',
           );
-        } catch (notifErr: any) {
+        } catch (notifErr: unknown) {
           this.logger.warn(
-            `Failed to notify ticket creator: ${notifErr?.message || notifErr}`,
+            `Failed to notify ticket creator: ${notifErr instanceof Error ? notifErr.message : String(notifErr)}`,
           );
         }
       }
@@ -310,7 +316,7 @@ export class PlatformSupportTicketsService {
         throw new NotFoundException('Support ticket not found');
       }
 
-      const updateData: any = {
+      const updateData: Prisma.SupportTicketUpdateInput = {
         status: newStatus,
         updatedAt: new Date(),
       };
@@ -323,7 +329,7 @@ export class PlatformSupportTicketsService {
         updateData.closedAt = new Date();
       }
 
-      const updated = await tx.supportTicket.update({
+      await tx.supportTicket.update({
         where: { id: ticket.id },
         data: updateData,
       });
@@ -338,9 +344,9 @@ export class PlatformSupportTicketsService {
             `Your support ticket status has been updated to ${newStatus.replace(/_/g, ' ')}.`,
             'support',
           );
-        } catch (notifErr: any) {
+        } catch (notifErr: unknown) {
           this.logger.warn(
-            `Failed to notify ticket status update: ${notifErr?.message || notifErr}`,
+            `Failed to notify ticket status update: ${notifErr instanceof Error ? notifErr.message : String(notifErr)}`,
           );
         }
       }
@@ -382,7 +388,7 @@ export class PlatformSupportTicketsService {
         throw new NotFoundException('Support ticket not found');
       }
 
-      const updated = await tx.supportTicket.update({
+      await tx.supportTicket.update({
         where: { id: ticket.id },
         data: {
           assignedToId: assignedToId || null,
@@ -400,9 +406,9 @@ export class PlatformSupportTicketsService {
             `You have been assigned to handle support ticket #${ticket.ticketNumber}.`,
             'support',
           );
-        } catch (notifErr: any) {
+        } catch (notifErr: unknown) {
           this.logger.warn(
-            `Failed to notify assignee: ${notifErr?.message || notifErr}`,
+            `Failed to notify assignee: ${notifErr instanceof Error ? notifErr.message : String(notifErr)}`,
           );
         }
       }
@@ -497,7 +503,7 @@ export class PlatformSupportTicketsService {
         throw new NotFoundException('Support ticket not found');
       }
 
-      const updatePayload: any = {
+      const updatePayload: Prisma.SupportTicketUpdateInput = {
         updatedAt: new Date(),
       };
 

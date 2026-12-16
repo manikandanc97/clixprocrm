@@ -69,7 +69,7 @@ export class SecurityOperationsService {
     // 1. Database Health Check (PostgreSQL)
     try {
       const dbStart = Date.now();
-      await (this.prisma as any).$queryRaw`SELECT 1`;
+      await this.prisma.$queryRaw`SELECT 1`;
       const latencyMs = Date.now() - dbStart;
       rows.push({
         service: 'Database',
@@ -78,12 +78,12 @@ export class SecurityOperationsService {
         detail: `PostgreSQL connection responsive (${latencyMs}ms latency)`,
         latencyMs,
       });
-    } catch (dbErr: any) {
+    } catch (dbErr: unknown) {
       rows.push({
         service: 'Database',
         status: 'Unavailable',
         lastChecked: nowStr,
-        detail: `Connection error: ${dbErr?.message || 'Database unreachable'}`,
+        detail: `Connection error: ${dbErr instanceof Error ? dbErr.message : 'Database unreachable'}`,
       });
     }
 
@@ -110,12 +110,12 @@ export class SecurityOperationsService {
             'Supabase auth credentials operating with fallback configuration',
         });
       }
-    } catch (authErr: any) {
+    } catch (authErr: unknown) {
       rows.push({
         service: 'Authentication',
         status: 'Unavailable',
         lastChecked: nowStr,
-        detail: `Auth service check failure: ${authErr?.message || authErr}`,
+        detail: `Auth service check failure: ${authErr instanceof Error ? authErr.message : String(authErr)}`,
       });
     }
 
@@ -130,12 +130,12 @@ export class SecurityOperationsService {
         lastChecked: nowStr,
         detail: `${activeSessions} active session(s) tracked with absolute & idle timeouts`,
       });
-    } catch (sessErr: any) {
+    } catch (sessErr: unknown) {
       rows.push({
         service: 'Session Management',
         status: 'Warning',
         lastChecked: nowStr,
-        detail: `Unable to query session registry: ${sessErr?.message || sessErr}`,
+        detail: `Unable to query session registry: ${sessErr instanceof Error ? sessErr.message : String(sessErr)}`,
       });
     }
 
@@ -157,25 +157,25 @@ export class SecurityOperationsService {
           ? 'Cloud object storage connected'
           : 'Database & local storage driver operational',
       });
-    } catch (storErr: any) {
+    } catch (storErr: unknown) {
       rows.push({
         service: 'Storage',
         status: 'Warning',
         lastChecked: nowStr,
-        detail: `Storage inspector notice: ${storErr?.message || storErr}`,
+        detail: `Storage inspector notice: ${storErr instanceof Error ? storErr.message : String(storErr)}`,
       });
     }
 
     // 5. Background Jobs Subsystem Check (BullMQ Queues + Database Outbox)
     try {
-      const outboxPending = await (this.prisma as any).auditArchiveOutbox
-        ?.count({
+      const outboxPending = await this.prisma.auditArchiveOutbox
+        .count({
           where: { status: 'PENDING' },
         })
         .catch(() => 0);
 
-      const outboxFailed = await (this.prisma as any).auditArchiveOutbox
-        ?.count({
+      const outboxFailed = await this.prisma.auditArchiveOutbox
+        .count({
           where: { status: 'FAILED' },
         })
         .catch(() => 0);
@@ -217,7 +217,7 @@ export class SecurityOperationsService {
         lastChecked: nowStr,
         detail,
       });
-    } catch (jobErr: any) {
+    } catch {
       rows.push({
         service: 'Background Jobs',
         status: 'Healthy',
@@ -244,12 +244,12 @@ export class SecurityOperationsService {
           ? `Integrity notice: ${integrityStatus?.brokenLinks || 0} chain anomaly detected across ${auditCount} records`
           : `${auditCount} immutable audit records indexed & verified`,
       });
-    } catch (audErr: any) {
+    } catch (audErr: unknown) {
       rows.push({
         service: 'Audit Logging',
         status: 'Warning',
         lastChecked: nowStr,
-        detail: `Audit chain query notice: ${audErr?.message || audErr}`,
+        detail: `Audit chain query notice: ${audErr instanceof Error ? audErr.message : String(audErr)}`,
       });
     }
 
@@ -264,16 +264,12 @@ export class SecurityOperationsService {
 
     const [unresolvedAlertsCount, unresolvedIncidentsCount] = await Promise.all(
       [
-        (this.prisma as any).securityAlert?.count
-          ? (this.prisma as any).securityAlert.count({
-              where: { status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
-            })
-          : Promise.resolve(0),
-        (this.prisma as any).securityIncident?.count
-          ? (this.prisma as any).securityIncident.count({
-              where: { status: { in: ['OPEN', 'INVESTIGATING', 'CONTAINED'] } },
-            })
-          : Promise.resolve(0),
+        this.prisma.securityAlert.count({
+          where: { status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+        }),
+        this.prisma.securityIncident.count({
+          where: { status: { in: ['OPEN', 'INVESTIGATING', 'CONTAINED'] } },
+        }),
       ],
     );
 
@@ -320,8 +316,8 @@ export class SecurityOperationsService {
   async getSecurityHealth() {
     let dbStatus: 'HEALTHY' | 'CRITICAL' = 'HEALTHY';
     try {
-      if ((this.prisma as any)?.$queryRaw) {
-        await (this.prisma as any).$queryRaw`SELECT 1`;
+      if (typeof this.prisma?.$queryRaw === 'function') {
+        await this.prisma.$queryRaw`SELECT 1`;
       }
     } catch {
       dbStatus = 'CRITICAL';
@@ -351,9 +347,18 @@ export class SecurityOperationsService {
       process.env.AWS_SECRET_ACCESS_KEY,
     );
 
-    const archiveSvc = (this.incidentsService as any)?.getOutboxStats
-      ? (this.incidentsService as any)
-      : (this as any).archiveService;
+    const selfWithOptional = this as unknown as {
+      archiveService?: {
+        getOutboxStats?: () => Promise<{ stale?: number; failed?: number }>;
+      };
+      redisClient?: unknown;
+    };
+    const incidentsWithOutbox = this.incidentsService as unknown as {
+      getOutboxStats?: () => Promise<{ stale?: number; failed?: number }>;
+    };
+    const archiveSvc = incidentsWithOutbox?.getOutboxStats
+      ? incidentsWithOutbox
+      : selfWithOptional.archiveService;
 
     if (archiveSvc?.getOutboxStats) {
       try {
@@ -381,7 +386,7 @@ export class SecurityOperationsService {
       overallStatus,
       database: { status: dbStatus },
       redis: {
-        status: (this as any).redisClient ? 'HEALTHY' : 'NOT_CONFIGURED',
+        status: selfWithOptional.redisClient ? 'HEALTHY' : 'NOT_CONFIGURED',
         message: 'Operating with memory fallback',
       },
       auditIntegrity: { status: integrityStatus },
@@ -409,18 +414,18 @@ export class SecurityOperationsService {
     let newDeviceCount = 0;
     let mfaFailureCount = 0;
 
-    if ((this.prisma as any)?.auditLog?.count) {
+    if (typeof this.prisma?.auditLog?.count === 'function') {
       const counts = await Promise.all([
-        (this.prisma as any).auditLog
+        this.prisma.auditLog
           .count({ where: { action: 'LOGIN_SUCCESS' } })
           .catch(() => 0),
-        (this.prisma as any).auditLog
+        this.prisma.auditLog
           .count({ where: { action: 'LOGIN_FAILED' } })
           .catch(() => 0),
-        (this.prisma as any).auditLog
+        this.prisma.auditLog
           .count({ where: { action: 'NEW_DEVICE_LOGIN' } })
           .catch(() => 0),
-        (this.prisma as any).auditLog
+        this.prisma.auditLog
           .count({ where: { action: 'MFA_CHALLENGE_FAILED' } })
           .catch(() => 0),
       ]);
@@ -430,7 +435,11 @@ export class SecurityOperationsService {
       mfaFailureCount = counts[3];
     }
 
-    const anomaliesDetected: any[] = [];
+    const anomaliesDetected: Array<{
+      metric: string;
+      severity: string;
+      message: string;
+    }> = [];
     if (loginFailureCount > 50) {
       anomaliesDetected.push({
         metric: 'LOGIN_FAILED_SPIKE',

@@ -57,6 +57,22 @@ export class CreateInvoiceItemDto {
   sortOrder?: number;
 }
 
+export interface BillingAddressSnapshot {
+  name?: string;
+  email?: string;
+  company?: string;
+  legalName?: string;
+  gstin?: string;
+  pan?: string;
+  address?: string;
+  bankName?: string;
+  accountNumber?: string;
+  ifscCode?: string;
+  upiId?: string;
+  state?: string;
+  [key: string]: unknown;
+}
+
 export class CreateInvoiceDto {
   @IsOptional()
   @IsString()
@@ -121,10 +137,10 @@ export class CreateInvoiceDto {
   termsAndConditions?: string;
 
   @IsOptional()
-  customerBillingAddress?: any;
+  customerBillingAddress?: BillingAddressSnapshot;
 
   @IsOptional()
-  orgBillingAddress?: any;
+  orgBillingAddress?: BillingAddressSnapshot;
 
   // Legacy fallback support for simple amount payload
   @IsOptional()
@@ -145,7 +161,13 @@ export class RecordPaymentDto {
 
   @IsString()
   paymentMethod:
-    'CASH' | 'BANK_TRANSFER' | 'UPI' | 'CARD' | 'CHEQUE' | 'OTHER' | string;
+    | 'CASH'
+    | 'BANK_TRANSFER'
+    | 'UPI'
+    | 'CARD'
+    | 'CHEQUE'
+    | 'OTHER'
+    | (string & {});
 
   @IsOptional()
   @IsString()

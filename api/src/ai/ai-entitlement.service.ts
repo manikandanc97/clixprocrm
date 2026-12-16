@@ -7,6 +7,8 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Redis } from '@upstash/redis';
+import { getErrorMessage } from '../common/types/error.types';
+import { getSharedRedisClient } from '../common/utils/rate-limit.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface EntitledAiModel {
@@ -41,23 +43,7 @@ export class AiEntitlementService {
   private redisClient: Redis | null = null;
 
   constructor(private readonly prisma: PrismaService) {
-    const redisUrl =
-      process.env.UPSTASH_REDIS_REST_URL || process.env.REDIS_URL;
-    const redisToken =
-      process.env.UPSTASH_REDIS_REST_TOKEN || process.env.REDIS_TOKEN;
-
-    if (redisUrl && redisToken) {
-      try {
-        this.redisClient = new Redis({
-          url: redisUrl,
-          token: redisToken,
-        });
-      } catch (err: any) {
-        this.logger.warn(
-          `Redis init error in AiEntitlementService: ${err?.message || err}`,
-        );
-      }
-    }
+    this.redisClient = getSharedRedisClient();
   }
 
   private getCacheKey(tenantId: string): string {
@@ -73,7 +59,7 @@ export class AiEntitlementService {
    */
   async isGlobalAiEnabled(): Promise<boolean> {
     try {
-      const config = await (this.prisma as any).platformConfig.findUnique({
+      const config = await this.prisma.platformConfig.findUnique({
         where: { id: 'global' },
         select: { aiCopilot: true },
       });
@@ -93,7 +79,7 @@ export class AiEntitlementService {
 
     // 1. If super-admin or no tenant provided, resolve full platform-level models
     if (!tenantId) {
-      const allActiveModels = await (this.prisma as any).aiModel.findMany({
+      const allActiveModels = await this.prisma.aiModel.findMany({
         where: {
           isAvailable: true,
           status: 'ENABLED',
@@ -103,7 +89,7 @@ export class AiEntitlementService {
       });
 
       const defaultModel =
-        allActiveModels.find((m: any) => m.isDefault) || allActiveModels[0];
+        allActiveModels.find((m) => m.isDefault) || allActiveModels[0];
 
       return {
         planId: 'enterprise',
@@ -112,7 +98,7 @@ export class AiEntitlementService {
         isAiEnabled: true,
         isGloballyEnabled: isGlobalActive,
         dailyTokenLimit: 10000000,
-        models: allActiveModels.map((m: any) => ({
+        models: allActiveModels.map((m) => ({
           id: m.id,
           modelKey: m.modelKey,
           displayName: m.displayName,
@@ -142,15 +128,15 @@ export class AiEntitlementService {
           cached.isGloballyEnabled = isGlobalActive;
           return cached;
         }
-      } catch (cacheErr: any) {
+      } catch (cacheErr: unknown) {
         this.logger.debug(
-          `Redis cache read bypass: ${cacheErr?.message || cacheErr}`,
+          `Redis cache read bypass: ${getErrorMessage(cacheErr)}`,
         );
       }
     }
 
     // 3. Resolve from Database
-    const tenant = await (this.prisma as any).tenant.findUnique({
+    const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
       select: { id: true, plan: true, status: true },
     });
@@ -158,7 +144,7 @@ export class AiEntitlementService {
     const planId = (tenant?.plan || 'free').toLowerCase();
 
     // Fetch Plan, Default Model, and AI Entitlements
-    const plan = await (this.prisma as any).plan.findUnique({
+    const plan = await this.prisma.plan.findUnique({
       where: { id: planId },
       include: {
         defaultModel: true,
@@ -175,7 +161,7 @@ export class AiEntitlementService {
 
     // Filter only active, enabled, chat-compatible models
     const activeEntitlements = (plan?.aiEntitlements || []).filter(
-      (e: any) =>
+      (e) =>
         e.model &&
         e.model.isAvailable !== false &&
         e.model.status === 'ENABLED' &&
@@ -224,7 +210,7 @@ export class AiEntitlementService {
       models = Array.from(modelMap.values());
     } else {
       // Fallback: If no entitlements configured yet for plan, find first active platform model
-      const fallback = await (this.prisma as any).aiModel.findFirst({
+      const fallback = await this.prisma.aiModel.findFirst({
         where: {
           isAvailable: true,
           status: 'ENABLED',
@@ -280,9 +266,9 @@ export class AiEntitlementService {
     if (this.redisClient) {
       try {
         await this.redisClient.set(cacheKey, result, { ex: 600 });
-      } catch (cacheErr: any) {
+      } catch (cacheErr: unknown) {
         this.logger.debug(
-          `Redis cache write notice: ${cacheErr?.message || cacheErr}`,
+          `Redis cache write notice: ${getErrorMessage(cacheErr)}`,
         );
       }
     }
@@ -369,7 +355,7 @@ export class AiEntitlementService {
 
     const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const usageAgg = await (this.prisma as any).aiUsageLog.aggregate({
+    const usageAgg = await this.prisma.aiUsageLog.aggregate({
       where: {
         tenantId,
         createdAt: { gte: oneDayAgo },
@@ -419,7 +405,7 @@ export class AiEntitlementService {
     errorMessage?: string;
   }) {
     try {
-      const modelRecord = await (this.prisma as any).aiModel.findUnique({
+      const modelRecord = await this.prisma.aiModel.findUnique({
         where: { modelKey: dto.modelKey },
         select: { id: true, provider: true },
       });
@@ -428,7 +414,7 @@ export class AiEntitlementService {
       const outputTokens = dto.outputTokens || 0;
       const totalTokens = inputTokens + outputTokens;
 
-      await (this.prisma as any).aiUsageLog.create({
+      await this.prisma.aiUsageLog.create({
         data: {
           tenantId: dto.tenantId,
           userId: dto.userId,
@@ -444,8 +430,10 @@ export class AiEntitlementService {
           errorMessage: dto.errorMessage || null,
         },
       });
-    } catch (err: any) {
-      this.logger.warn(`AI usage log recording notice: ${err?.message || err}`);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `AI usage log recording notice: ${getErrorMessage(err)}`,
+      );
     }
   }
 
@@ -456,9 +444,9 @@ export class AiEntitlementService {
     if (this.redisClient) {
       try {
         await this.redisClient.del(this.getCacheKey(tenantId));
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.logger.debug(
-          `Redis cache invalidation notice: ${err?.message || err}`,
+          `Redis cache invalidation notice: ${getErrorMessage(err)}`,
         );
       }
     }
@@ -470,15 +458,16 @@ export class AiEntitlementService {
   async invalidateAllCache() {
     this.logger.log('Global AI entitlement cache invalidated.');
     // Upstash Redis flush pattern if keys pattern supported
-    if (this.redisClient) {
+    const redis = this.redisClient;
+    if (redis) {
       try {
-        const keys = await this.redisClient.keys('tenant:*:ai:entitlements:*');
+        const keys = await redis.keys('tenant:*:ai:entitlements:*');
         if (keys && keys.length > 0) {
-          await Promise.all(keys.map((k: string) => this.redisClient?.del(k)));
+          await Promise.all(keys.map((k: string) => redis.del(k)));
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.logger.debug(
-          `Redis global cache clear notice: ${err?.message || err}`,
+          `Redis global cache clear notice: ${getErrorMessage(err)}`,
         );
       }
     }

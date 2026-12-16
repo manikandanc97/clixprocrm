@@ -5,6 +5,8 @@ import {
   HttpException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import type { PrismaService } from '../prisma/prisma.service';
+import type { AuthenticatedRequest } from '../common/types/request.types';
 import { resetRateLimit } from '../common/utils/rate-limit.util';
 import { AalGuard } from './aal.guard';
 import { MfaController } from './mfa.controller';
@@ -12,7 +14,19 @@ import { MfaService } from './mfa.service';
 import { SuperAdminGuard } from './super-admin.guard';
 
 describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
-  let mockPrisma: any;
+  let mockPrisma: {
+    user: { findUnique: jest.Mock };
+    tenant: { findUnique: jest.Mock; update: jest.Mock };
+    auditLog: { create: jest.Mock };
+    mfaRecoveryCode: {
+      deleteMany: jest.Mock;
+      createMany: jest.Mock;
+      findFirst: jest.Mock;
+      update: jest.Mock;
+      count: jest.Mock;
+    };
+    $transaction: jest.Mock;
+  };
   let superAdminGuard: SuperAdminGuard;
   let aalGuard: AalGuard;
   let reflector: Reflector;
@@ -38,24 +52,28 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
         update: jest.fn(),
         count: jest.fn().mockResolvedValue(10),
       },
-      $transaction: jest.fn(async (cb) => cb(mockPrisma)),
+      $transaction: jest.fn(),
     };
+    mockPrisma.$transaction.mockImplementation(
+      (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+    );
 
+    const prismaService = mockPrisma as unknown as PrismaService;
     reflector = new Reflector();
-    superAdminGuard = new SuperAdminGuard(mockPrisma);
-    aalGuard = new AalGuard(reflector, mockPrisma);
-    mfaService = new MfaService(mockPrisma);
+    superAdminGuard = new SuperAdminGuard(prismaService);
+    aalGuard = new AalGuard(reflector, prismaService);
+    mfaService = new MfaService(prismaService);
     mfaController = new MfaController(mfaService);
 
     resetRateLimit('auth:mfa:recovery:127.0.0.1:usr-test-123');
   });
 
   function createMockContext(
-    user: any,
+    user: unknown,
     headers: Record<string, string> = {},
-    extra: Record<string, any> = {},
+    extra: Record<string, unknown> = {},
   ): ExecutionContext {
-    const request: any = {
+    const request: Record<string, unknown> = {
       user,
       headers,
       ip: '127.0.0.1',
@@ -68,7 +86,7 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
       }),
       getHandler: () => ({}),
       getClass: () => ({}),
-    } as any;
+    } as unknown as ExecutionContext;
   }
 
   describe('1. SuperAdminGuard Strict AAL2 Enforcement', () => {
@@ -93,7 +111,7 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
             userId: 'super-1',
             action: 'AAL2_REQUIRED_DENIED',
             module: 'SuperAdmin',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -110,7 +128,7 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
 
       const result = await superAdminGuard.canActivate(context);
       expect(result).toBe(true);
-      const req = context.switchToHttp().getRequest();
+      const req = context.switchToHttp().getRequest<Record<string, unknown>>();
       expect(req.isSuperAdmin).toBe(true);
     });
 
@@ -152,7 +170,7 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
           data: expect.objectContaining({
             action: 'AAL2_REQUIRED_DENIED',
             userId: 'usr-1',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -268,15 +286,18 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
           data: expect.arrayContaining([
             expect.objectContaining({
               userId: 'usr-test-123',
-              codeHash: expect.any(String),
-            }),
-          ]),
+              codeHash: expect.any(String) as unknown,
+            }) as unknown,
+          ]) as unknown,
         }),
       );
 
       // Verify code hashes are 64-char hex strings (SHA-256) and NOT plaintext codes
-      const createManyArg =
-        mockPrisma.mfaRecoveryCode.createMany.mock.calls[0][0];
+      const createManyArg = (
+        mockPrisma.mfaRecoveryCode.createMany.mock.calls as Array<
+          [{ data: Array<{ codeHash: string }> }]
+        >
+      )[0][0];
       for (const entry of createManyArg.data) {
         expect(entry.codeHash).toMatch(/^[a-f0-9]{64}$/i);
         expect(res.recoveryCodes).not.toContain(entry.codeHash);
@@ -301,14 +322,16 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
       expect(res.remainingRecoveryCodes).toBe(9);
       expect(mockPrisma.mfaRecoveryCode.update).toHaveBeenCalledWith({
         where: { id: 'code-1' },
-        data: expect.objectContaining({ used: true }),
+        data: expect.objectContaining({ used: true }) as unknown,
       });
       expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             action: 'MFA_RECOVERY_USED',
-            details: expect.objectContaining({ remainingRecoveryCodes: 9 }),
-          }),
+            details: expect.objectContaining({
+              remainingRecoveryCodes: 9,
+            }) as unknown,
+          }) as unknown,
         }),
       );
     });
@@ -330,8 +353,8 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
             action: 'MFA_CHALLENGE_FAILED',
             details: expect.objectContaining({
               reason: 'Invalid or already used recovery code',
-            }),
-          }),
+            }) as unknown,
+          }) as unknown,
         }),
       );
     });
@@ -364,12 +387,15 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
               factorId: 'factor-abc',
               safeMetadata: 'ok',
             },
-          }),
+          }) as unknown,
         }),
       );
 
-      const savedDetails =
-        mockPrisma.auditLog.create.mock.calls[0][0].data.details;
+      const savedDetails = (
+        mockPrisma.auditLog.create.mock.calls as Array<
+          [{ data: { details: Record<string, unknown> } }]
+        >
+      )[0][0].data.details;
       expect(savedDetails.otpCode).toBeUndefined();
       expect(savedDetails.secret).toBeUndefined();
       expect(savedDetails.token).toBeUndefined();
@@ -380,10 +406,17 @@ describe('P1 Enterprise MFA & AAL2 Security Tests', () => {
   describe('5. Rate Limiting on MFA Recovery Endpoint', () => {
     it('should enforce rate limit on recovery verification (3 attempts / 15 min)', async () => {
       const req = {
-        user: { id: 'usr-test-123', sub: 'usr-test-123' },
+        user: {
+          id: 'usr-test-123',
+          sub: 'usr-test-123',
+          app_metadata: {},
+          user_metadata: {},
+          aud: 'authenticated',
+          created_at: '',
+        },
         headers: { 'x-forwarded-for': '127.0.0.1' },
         ip: '127.0.0.1',
-      };
+      } as Partial<AuthenticatedRequest> as AuthenticatedRequest;
       const identifier = 'auth:mfa:recovery:127.0.0.1:usr-test-123';
       resetRateLimit(identifier);
 

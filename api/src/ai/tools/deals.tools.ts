@@ -1,6 +1,8 @@
+import { DealStage, Prisma } from '@prisma/client';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { PERMISSION_MODULES } from '../../common/role-permissions.constants';
+import { getErrorMessage } from '../../common/types/error.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiSecurityService, UserSecurityContext } from '../ai-security.service';
 
@@ -18,7 +20,7 @@ export function buildDealsTools(
     getDealsSummary: tool({
       description:
         'Get summary statistics of deals and pipeline revenue visible to the user. Can optionally filter by date range.',
-      parameters: z.object({
+      inputSchema: z.object({
         startDate: z
           .string()
           .optional()
@@ -55,11 +57,12 @@ export function buildDealsTools(
           const visibilityFilter =
             aiSecurityService.getDealsVisibilityFilter(userContext);
 
-          const whereClause: any = { ...visibilityFilter };
+          const whereClause: Prisma.DealWhereInput = { ...visibilityFilter };
           if (startDate || endDate) {
-            whereClause.createdAt = {};
-            if (startDate) whereClause.createdAt.gte = new Date(startDate);
-            if (endDate) whereClause.createdAt.lte = new Date(endDate);
+            whereClause.createdAt = {
+              ...(startDate ? { gte: new Date(startDate) } : {}),
+              ...(endDate ? { lte: new Date(endDate) } : {}),
+            };
           }
 
           const deals = await prisma.withTenantContext(
@@ -94,30 +97,31 @@ export function buildDealsTools(
             pipelineValue,
             wonDealsCount: wonDeals.length,
             wonRevenue,
-            dealsByStage: deals.reduce((acc: any, d) => {
+            dealsByStage: deals.reduce<Record<string, number>>((acc, d) => {
               acc[d.stage] = (acc[d.stage] || 0) + 1;
               return acc;
             }, {}),
           };
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
           return {
             error: 'Failed to fetch deals summary.',
-            details: e.message,
+            details: message,
           };
         }
       },
-    } as any),
+    }),
 
     getTopDeals: tool({
       description:
         'Get a list of deals visible to the user, sorted by value. Optionally filter by stage or date range.',
-      parameters: z.object({
+      inputSchema: z.object({
         limit: z
           .number()
           .optional()
@@ -168,12 +172,13 @@ export function buildDealsTools(
           const visibilityFilter =
             aiSecurityService.getDealsVisibilityFilter(userContext);
 
-          const whereClause: any = { ...visibilityFilter };
-          if (stage) whereClause.stage = stage;
+          const whereClause: Prisma.DealWhereInput = { ...visibilityFilter };
+          if (stage) whereClause.stage = stage as DealStage;
           if (startDate || endDate) {
-            whereClause.createdAt = {};
-            if (startDate) whereClause.createdAt.gte = new Date(startDate);
-            if (endDate) whereClause.createdAt.lte = new Date(endDate);
+            whereClause.createdAt = {
+              ...(startDate ? { gte: new Date(startDate) } : {}),
+              ...(endDate ? { lte: new Date(endDate) } : {}),
+            };
           }
 
           const deals = await prisma.withTenantContext(
@@ -211,16 +216,17 @@ export function buildDealsTools(
               ? d.expectedCloseDate.toISOString()
               : null,
           }));
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
-            { error: e.message },
+            { error: message },
           );
-          return { error: 'Failed to fetch top deals.', details: e.message };
+          return { error: 'Failed to fetch top deals.', details: message };
         }
       },
-    } as any),
+    }),
   };
 }

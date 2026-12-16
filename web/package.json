@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "playwright test"
+    "test": "playwright test",
+    "test:isolated": "cross-env PLAYWRIGHT_ISOLATED=1 playwright test tests/auth/google-oauth-callback.spec.ts tests/auth/google-oauth-popup.spec.ts tests/import/bulk-import-utils.spec.ts tests/regression/phase-5-code-splitting.spec.ts tests/regression/phase-6-performance.spec.ts tests/regression/phase-10-session-isolation.spec.ts tests/regression/phase-11-browser-diagnostics.spec.ts tests/super-admin/super-admin-tenant-switch.spec.ts"
   },
   "allowScripts": {
     "sharp": true,

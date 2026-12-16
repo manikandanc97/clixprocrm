@@ -19,6 +19,10 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
 import { SubscriptionEntitlementService } from '../../common/plans/subscription-entitlement.service';
+import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../../common/types/request.types';
 
 class CalculateQuoteDto {
   @IsString()
@@ -121,7 +125,8 @@ export class SubscriptionController {
 
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES', 'SUPPORT', 'EMPLOYEE', 'USER')
-  async getSubscription(@Req() req: any) {
+  async getSubscription(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const data = await this.entitlementService.getWorkspaceSubscription(
       req.tenantId,
     );
@@ -130,7 +135,11 @@ export class SubscriptionController {
 
   @Post('quote')
   @Roles('ADMIN', 'MANAGER', 'SALES', 'SUPPORT', 'EMPLOYEE', 'USER')
-  async calculateQuote(@Req() req: any, @Body() body: CalculateQuoteDto) {
+  async calculateQuote(
+    @Req() req: TenantRequest,
+    @Body() body: CalculateQuoteDto,
+  ) {
+    assertTenantRequest(req);
     if (!body?.planId) {
       throw new BadRequestException('planId is required.');
     }
@@ -146,13 +155,14 @@ export class SubscriptionController {
   @Post('create-checkout-order')
   @Roles('ADMIN')
   async createCheckoutOrder(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Body() body: CreateCheckoutOrderDto,
   ) {
+    assertTenantRequest(req);
     if (!body?.planId) {
       throw new BadRequestException('planId is required.');
     }
-    const userId = req.user?.id || req.user?.sub;
+    const userId = req.user.id || req.user.sub;
     const result = await this.entitlementService.createCheckoutOrder(
       req.tenantId,
       body.planId,
@@ -165,7 +175,11 @@ export class SubscriptionController {
 
   @Post('verify-payment')
   @Roles('ADMIN')
-  async verifyPayment(@Req() req: any, @Body() body: VerifyPaymentDto) {
+  async verifyPayment(
+    @Req() req: TenantRequest,
+    @Body() body: VerifyPaymentDto,
+  ) {
+    assertTenantRequest(req);
     if (
       !body?.orderId ||
       !body?.paymentId ||
@@ -176,7 +190,7 @@ export class SubscriptionController {
         'orderId, paymentId, signature, and planId are required.',
       );
     }
-    const userId = req.user?.id || req.user?.sub;
+    const userId = req.user.id || req.user.sub;
     const result = await this.entitlementService.verifyAndActivatePayment(
       req.tenantId,
       body,
@@ -191,11 +205,12 @@ export class SubscriptionController {
 
   @Post('switch-cycle')
   @Roles('ADMIN')
-  async switchCycle(@Req() req: any, @Body() body: SwitchCycleDto) {
+  async switchCycle(@Req() req: TenantRequest, @Body() body: SwitchCycleDto) {
+    assertTenantRequest(req);
     if (!body?.billingCycle) {
       throw new BadRequestException('billingCycle is required.');
     }
-    const userId = req.user?.id || req.user?.sub;
+    const userId = req.user.id || req.user.sub;
     const result = await this.entitlementService.switchBillingCycle(
       req.tenantId,
       body.billingCycle,
@@ -206,7 +221,8 @@ export class SubscriptionController {
 
   @Get('invoices')
   @Roles('ADMIN')
-  async getInvoices(@Req() req: any) {
+  async getInvoices(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const data = await this.entitlementService.getWorkspaceInvoices(
       req.tenantId,
     );
@@ -215,7 +231,8 @@ export class SubscriptionController {
 
   @Post('change-plan')
   @Roles('ADMIN')
-  async changePlan(@Req() req: any, @Body() body: ChangePlanDto) {
+  async changePlan(@Req() req: TenantRequest, @Body() body: ChangePlanDto) {
+    assertTenantRequest(req);
     if (!body?.planId) {
       throw new BadRequestException('planId is required.');
     }
@@ -234,8 +251,12 @@ export class SubscriptionController {
 
   @Post('contact-sales')
   @Roles('ADMIN', 'MANAGER', 'SALES', 'SUPPORT', 'EMPLOYEE', 'USER')
-  async contactSales(@Req() req: any, @Body() body: EnterpriseInquiryDto) {
-    const userId = req.user?.id || req.user?.sub;
+  async contactSales(
+    @Req() req: TenantRequest,
+    @Body() body: EnterpriseInquiryDto,
+  ) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const result = await this.entitlementService.submitEnterpriseInquiry(
       req.tenantId,
       userId,

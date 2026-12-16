@@ -15,15 +15,57 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import * as path from 'path';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import { getErrorMessage, getErrorStack } from '../../common/types/error.types';
+import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../../common/types/request.types';
 import {
   checkRateLimit,
   getClientIp,
   incrementRateLimit,
 } from '../../common/utils/rate-limit.util';
 import { SupportService } from '../services/support.service';
+
+type SupportPriority = 'Low' | 'Medium' | 'High' | 'Critical';
+
+function normalizePriority(raw: string): SupportPriority {
+  if (
+    raw === 'Low' ||
+    raw === 'Medium' ||
+    raw === 'High' ||
+    raw === 'Critical'
+  ) {
+    return raw;
+  }
+  return 'Medium';
+}
+
+interface MultipartPart {
+  type: string;
+  filename?: string;
+  mimetype?: string;
+  fieldname?: string;
+  value?: unknown;
+  toBuffer: () => Promise<Buffer>;
+}
+
+interface SupportTicketBody {
+  subject?: string;
+  category?: string;
+  priority?: string;
+  description?: string;
+  diagnostics?: unknown;
+}
+
+type SupportMultipartRequest = TenantRequest & {
+  isMultipart?: () => boolean;
+  parts?: () => AsyncIterable<MultipartPart>;
+};
 
 const ALLOWED_EXTENSIONS = new Set([
   '.png',
@@ -79,8 +121,9 @@ export class SupportController {
 
   @UseGuards(SupabaseAuthGuard, TenantGuard)
   @Get('tickets')
-  async getTickets(@Req() req: any) {
-    const userId = req.user.id;
+  async getTickets(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const tenantId = req.tenantId;
     const tickets = await this.supportService.getUserTickets(userId, tenantId);
     return {
@@ -91,8 +134,9 @@ export class SupportController {
 
   @UseGuards(SupabaseAuthGuard, TenantGuard)
   @Get('tickets/:id')
-  async getTicketById(@Param('id') id: string, @Req() req: any) {
-    const userId = req.user.id;
+  async getTicketById(@Param('id') id: string, @Req() req: TenantRequest) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const tenantId = req.tenantId;
     const ticket = await this.supportService.getTicketById(
       id,
@@ -113,17 +157,16 @@ export class SupportController {
   async replyTicket(
     @Param('id') id: string,
     @Body() body: { message: string },
-    @Req() req: any,
+    @Req() req: TenantRequest,
   ) {
+    assertTenantRequest(req);
     if (!body?.message || !body.message.trim()) {
       throw new BadRequestException('Message cannot be empty');
     }
-    const userId = req.user.id;
+    const userId = req.user.id || req.user.sub || '';
+    const userMeta = req.user.user_metadata as { name?: string } | undefined;
     const userName =
-      req.user?.name ||
-      req.user?.user_metadata?.name ||
-      req.user?.email ||
-      'Customer';
+      req.user.name || userMeta?.name || req.user.email || 'Customer';
     const tenantId = req.tenantId;
 
     const updatedTicket = await this.supportService.addReplyToTicket(
@@ -155,12 +198,13 @@ export class SupportController {
       status?:
         'OPEN' | 'IN_PROGRESS' | 'WAITING_FOR_USER' | 'RESOLVED' | 'CLOSED';
     },
-    @Req() req: any,
+    @Req() req: TenantRequest,
   ) {
-    const userId = req.user.id;
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const tenantId = req.tenantId;
-    const userRole = req.userRole?.name || req.userRole || req.user?.role;
-    const isSuperAdmin = Boolean(req.isSuperAdmin || req.user?.isSuperAdmin);
+    const userRole = req.userRole?.name || req.user.role || '';
+    const isSuperAdmin = Boolean(req.isSuperAdmin || req.user.isSuperAdmin);
 
     const updated = await this.supportService.updateTicket(
       id,
@@ -179,11 +223,12 @@ export class SupportController {
 
   @UseGuards(SupabaseAuthGuard, TenantGuard)
   @Delete('tickets/:id')
-  async deleteTicket(@Param('id') id: string, @Req() req: any) {
-    const userId = req.user.id;
+  async deleteTicket(@Param('id') id: string, @Req() req: TenantRequest) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const tenantId = req.tenantId;
-    const userRole = req.userRole?.name || req.userRole || req.user?.role;
-    const isSuperAdmin = Boolean(req.isSuperAdmin || req.user?.isSuperAdmin);
+    const userRole = req.userRole?.name || req.user.role || '';
+    const isSuperAdmin = Boolean(req.isSuperAdmin || req.user.isSuperAdmin);
 
     const result = await this.supportService.deleteTicket(
       id,
@@ -201,15 +246,17 @@ export class SupportController {
 
   @UseGuards(SupabaseAuthGuard, TenantGuard)
   @Post('ticket')
-  async createTicket(@Req() req: any, @Res({ passthrough: true }) res: any) {
-    const userId = req.user.id;
+  async createTicket(
+    @Req() req: SupportMultipartRequest,
+    @Res({ passthrough: true }) res: FastifyReply,
+  ) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const tenantId = req.tenantId;
-    const userEmail = req.user.email;
+    const userEmail = req.user.email || '';
+    const userMeta = req.user.user_metadata as { name?: string } | undefined;
     const userName =
-      req.user.name ||
-      req.user.user_metadata?.name ||
-      userEmail ||
-      'Workspace Member';
+      req.user.name || userMeta?.name || userEmail || 'Workspace Member';
     const ip = getClientIp(req);
     const identifier = `support_${userId}_${ip}`;
 
@@ -233,14 +280,12 @@ export class SupportController {
     }
 
     try {
-      const fastifyReq = req;
       const isMultipart =
-        typeof fastifyReq.isMultipart === 'function' &&
-        fastifyReq.isMultipart();
+        typeof req.isMultipart === 'function' && req.isMultipart();
 
       let subject = '';
       let category = '';
-      let priority: 'Low' | 'Medium' | 'High' | 'Critical' = 'Medium';
+      let priority: SupportPriority = 'Medium';
       let description = '';
       let diagnosticsStr = '';
       const attachments: {
@@ -250,8 +295,8 @@ export class SupportController {
       }[] = [];
       let totalSize = 0;
 
-      if (isMultipart) {
-        const parts = fastifyReq.parts();
+      if (isMultipart && typeof req.parts === 'function') {
+        const parts = req.parts();
         for await (const part of parts) {
           if (part.type === 'file') {
             if (attachments.length >= MAX_ATTACHMENTS_COUNT) {
@@ -291,26 +336,31 @@ export class SupportController {
               contentType: part.mimetype || 'application/octet-stream',
             });
           } else {
-            if (part.fieldname === 'subject')
-              subject = String(part.value || '').trim();
-            if (part.fieldname === 'category')
-              category = String(part.value || '').trim();
+            const valStr =
+              typeof part.value === 'string'
+                ? part.value.trim()
+                : typeof part.value === 'number' ||
+                    typeof part.value === 'boolean'
+                  ? String(part.value).trim()
+                  : '';
+            if (part.fieldname === 'subject') subject = valStr;
+            if (part.fieldname === 'category') category = valStr;
             if (part.fieldname === 'priority')
-              priority = String(part.value || 'Medium').trim() as any;
-            if (part.fieldname === 'description')
-              description = String(part.value || '').trim();
-            if (part.fieldname === 'diagnostics')
-              diagnosticsStr = String(part.value || '').trim();
+              priority = normalizePriority(valStr || 'Medium');
+            if (part.fieldname === 'description') description = valStr;
+            if (part.fieldname === 'diagnostics') diagnosticsStr = valStr;
           }
         }
       }
 
       // Check body fields as fallback (for JSON requests or pre-parsed body)
-      const body = req.body || {};
+      const body = (
+        req.body && typeof req.body === 'object' ? req.body : {}
+      ) as SupportTicketBody;
       if (!subject && body.subject) subject = String(body.subject).trim();
       if (!category && body.category) category = String(body.category).trim();
       if (!priority && body.priority)
-        priority = String(body.priority).trim() as any;
+        priority = normalizePriority(String(body.priority).trim());
       if (!description && body.description)
         description = String(body.description).trim();
       if (!diagnosticsStr && body.diagnostics) {
@@ -324,10 +374,13 @@ export class SupportController {
         throw new BadRequestException('Subject and description are required');
       }
 
-      let diagnostics: any = {};
+      let diagnostics: Record<string, unknown> = {};
       if (diagnosticsStr) {
         try {
-          diagnostics = JSON.parse(diagnosticsStr);
+          const parsed: unknown = JSON.parse(diagnosticsStr);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            diagnostics = parsed as Record<string, unknown>;
+          }
         } catch {
           diagnostics = {};
         }
@@ -356,16 +409,19 @@ export class SupportController {
         estimatedResponseTime: data.estimatedResponseTime,
         ticket: data.ticket,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       this.logger.error(
-        `Error processing support ticket: ${error?.message || error}`,
-        error?.stack,
+        `Error processing support ticket: ${getErrorMessage(error)}`,
+        getErrorStack(error),
       );
       if (error instanceof HttpException) {
         throw error;
       }
       throw new HttpException(
-        { success: false, error: error.message || 'Failed to process ticket' },
+        {
+          success: false,
+          error: getErrorMessage(error) || 'Failed to process ticket',
+        },
         HttpStatus.BAD_REQUEST,
       );
     }

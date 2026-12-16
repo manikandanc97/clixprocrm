@@ -1,9 +1,18 @@
 // Mock ESM packages before any imports
 jest.mock('ai', () => ({
-  tool: jest.fn((opts: any) => opts),
+  tool: jest.fn((opts: unknown) => opts),
 }));
 jest.mock('zod', () => {
-  const schema: any = {
+  interface MockZodSchema {
+    optional: () => MockZodSchema;
+    describe: () => MockZodSchema;
+    object: () => MockZodSchema;
+    string: () => MockZodSchema;
+    number: () => MockZodSchema;
+    boolean: () => MockZodSchema;
+    enum: () => MockZodSchema;
+  }
+  const schema: MockZodSchema = {
     optional: () => schema,
     describe: () => schema,
     object: () => schema,
@@ -46,6 +55,7 @@ import { AnalyticsInsightsService } from '../insights/services/analytics.insight
 import { AnalyticsRevenueGrowthService } from '../insights/services/analytics.revenue-growth.service';
 import { AnalyticsService } from '../insights/services/analytics.service';
 import { DashboardService } from '../insights/services/dashboard.service';
+import type { EncryptionService } from '../common/encryption/encryption.service';
 import { PrismaService } from './prisma.service';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -124,24 +134,34 @@ function buildPrismaMock() {
   const executedContexts: Array<{ tenantId?: string; isSuperAdmin?: boolean }> =
     [];
   // tx and prisma MUST have separate jest.fn() instances for isolation assertions
-  const txMock: any = buildModelMocks();
-  const prismaMockModels: any = buildModelMocks();
+  const txMock = buildModelMocks();
+  const prismaMockModels = buildModelMocks();
 
-  const prismaMock: any = {
+  const prismaMock = {
     ...prismaMockModels,
+    tenant: {
+      findUnique: jest.fn().mockResolvedValue({ currency: 'INR' }),
+    },
     withTenantContext: jest
       .fn()
-      .mockImplementation(async (opts: any, fn: any) => {
-        executedContexts.push({
-          tenantId: opts.tenantId,
-          isSuperAdmin: opts.isSuperAdmin ?? false,
-        });
-        return fn(txMock);
-      }),
+      .mockImplementation(
+        (
+          opts: { tenantId?: string; isSuperAdmin?: boolean },
+          fn: (tx: typeof txMock) => unknown,
+        ) => {
+          executedContexts.push({
+            tenantId: opts.tenantId,
+            isSuperAdmin: opts.isSuperAdmin ?? false,
+          });
+          return fn(txMock);
+        },
+      ),
     withCurrentTenantContext: jest
       .fn()
-      .mockImplementation(async (fn: any) => fn(txMock)),
-    $transaction: jest.fn().mockImplementation(async (fn: any) => fn(txMock)),
+      .mockImplementation((fn: (tx: typeof txMock) => unknown) => fn(txMock)),
+    $transaction: jest
+      .fn()
+      .mockImplementation((fn: (tx: typeof txMock) => unknown) => fn(txMock)),
     $connect: jest.fn(),
     $disconnect: jest.fn(),
   };
@@ -149,21 +169,31 @@ function buildPrismaMock() {
   return { prismaMock, executedContexts, txMock };
 }
 
+type MockPrisma = ReturnType<typeof buildPrismaMock>['prismaMock'];
+type MockTx = ReturnType<typeof buildPrismaMock>['txMock'];
+type ExecutedCtx = { tenantId?: string; isSuperAdmin?: boolean };
+const execTool = (t: unknown, args: Record<string, unknown>) =>
+  (t as { execute: (a: Record<string, unknown>) => Promise<unknown> }).execute(
+    args,
+  );
+
 // ─── TasksQueryService ────────────────────────────────────────────────────────
 
 describe('TasksQueryService Phase 3', () => {
   let service: TasksQueryService;
-  let prismaMock: any;
-  let executedContexts: any[];
-  let txMock: any;
+  let prismaMock: MockPrisma;
+  let executedContexts: ExecutedCtx[];
+  let txMock: MockTx;
 
   beforeEach(async () => {
     ({ prismaMock, executedContexts, txMock } = buildPrismaMock());
 
-    const exportMock = { exportTasks: jest.fn().mockResolvedValue([]) } as any;
+    const exportMock = {
+      exportTasks: jest.fn().mockResolvedValue([]),
+    } as unknown as TasksExportService;
     const historyMock = {
       getTaskHistory: jest.fn().mockResolvedValue([]),
-    } as any;
+    } as unknown as TasksHistoryService;
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -308,12 +338,11 @@ describe('TasksQueryService Phase 3', () => {
 
 describe('DashboardService Phase 3', () => {
   let service: DashboardService;
-  let prismaMock: any;
-  let executedContexts: any[];
-  let txMock: any;
+  let prismaMock: MockPrisma;
+  let txMock: MockTx;
 
   beforeEach(async () => {
-    ({ prismaMock, executedContexts, txMock } = buildPrismaMock());
+    ({ prismaMock, txMock } = buildPrismaMock());
     // getCachedTenantCurrency hits prisma.tenant.findUnique directly (global table)
     prismaMock.tenant = {
       findUnique: jest.fn().mockResolvedValue({ currency: 'INR' }),
@@ -391,12 +420,11 @@ describe('DashboardService Phase 3', () => {
 
 describe('AnalyticsService Phase 3', () => {
   let service: AnalyticsService;
-  let prismaMock: any;
-  let executedContexts: any[];
-  let txMock: any;
+  let prismaMock: MockPrisma;
+  let txMock: MockTx;
 
   beforeEach(async () => {
-    ({ prismaMock, executedContexts, txMock } = buildPrismaMock());
+    ({ prismaMock, txMock } = buildPrismaMock());
 
     txMock.$queryRaw.mockResolvedValue([
       {
@@ -411,10 +439,10 @@ describe('AnalyticsService Phase 3', () => {
 
     const revGrowthMock = {
       getRevenueGrowth: jest.fn().mockResolvedValue({}),
-    } as any;
+    } as unknown as AnalyticsRevenueGrowthService;
     const insightsMock = {
       getAiInsights: jest.fn().mockResolvedValue([]),
-    } as any;
+    } as unknown as AnalyticsInsightsService;
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -454,12 +482,11 @@ describe('AnalyticsService Phase 3', () => {
 
 describe('AnalyticsRevenueGrowthService Phase 3', () => {
   let service: AnalyticsRevenueGrowthService;
-  let prismaMock: any;
-  let executedContexts: any[];
-  let txMock: any;
+  let prismaMock: MockPrisma;
+  let txMock: MockTx;
 
   beforeEach(async () => {
-    ({ prismaMock, executedContexts, txMock } = buildPrismaMock());
+    ({ prismaMock, txMock } = buildPrismaMock());
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -493,9 +520,9 @@ describe('AnalyticsRevenueGrowthService Phase 3', () => {
 
 describe('AiSecurityService Phase 3', () => {
   let service: AiSecurityService;
-  let prismaMock: any;
-  let executedContexts: any[];
-  let txMock: any;
+  let prismaMock: MockPrisma;
+  let executedContexts: ExecutedCtx[];
+  let txMock: MockTx;
 
   beforeEach(async () => {
     ({ prismaMock, executedContexts, txMock } = buildPrismaMock());
@@ -554,12 +581,12 @@ describe('AiSecurityService Phase 3', () => {
 // ─── AI Tools ─────────────────────────────────────────────────────────────────
 
 describe('AI Tools Phase 3', () => {
-  let prismaMock: any;
-  let executedContexts: any[];
-  let txMock: any;
-  let aiSecurityMock: any;
-  let encMock: any;
-  const userContext: any = {
+  let prismaMock: MockPrisma;
+  let executedContexts: ExecutedCtx[];
+  let txMock: MockTx;
+  let aiSecurityMock: AiSecurityService;
+  let encMock: EncryptionService;
+  const userContext: Parameters<typeof buildLeadsTools>[2] = {
     userId: 'user-ai',
     tenantId: 'tenant-tools',
     roleName: 'ADMIN',
@@ -592,18 +619,20 @@ describe('AI Tools Phase 3', () => {
       getQuotationsVisibilityFilter: jest
         .fn()
         .mockReturnValue({ tenantId: 'tenant-tools', deletedAt: null }),
-    };
-    encMock = { decrypt: jest.fn().mockImplementation((v) => v || '') };
+    } as unknown as AiSecurityService;
+    encMock = {
+      decrypt: jest.fn().mockImplementation((v: string) => v || ''),
+    } as unknown as EncryptionService;
   });
 
   it('leads tool getLeads: calls withTenantContext', async () => {
     const tools = buildLeadsTools(
-      prismaMock,
+      prismaMock as unknown as PrismaService,
       aiSecurityMock,
       userContext,
       encMock,
     );
-    await (tools.getLeads as any).execute({ limit: 5 });
+    await execTool(tools.getLeads, { limit: 5 });
     expect(prismaMock.withTenantContext).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-tools' }),
       expect.any(Function),
@@ -614,12 +643,12 @@ describe('AI Tools Phase 3', () => {
 
   it('customers tool getCustomers: calls withTenantContext', async () => {
     const tools = buildCustomersTools(
-      prismaMock,
+      prismaMock as unknown as PrismaService,
       aiSecurityMock,
       userContext,
       encMock,
     );
-    await (tools.getCustomers as any).execute({ limit: 5 });
+    await execTool(tools.getCustomers, { limit: 5 });
     expect(prismaMock.withTenantContext).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-tools' }),
       expect.any(Function),
@@ -629,8 +658,12 @@ describe('AI Tools Phase 3', () => {
   });
 
   it('deals tool getDealsSummary: calls withTenantContext', async () => {
-    const tools = buildDealsTools(prismaMock, aiSecurityMock, userContext);
-    await (tools.getDealsSummary as any).execute({});
+    const tools = buildDealsTools(
+      prismaMock as unknown as PrismaService,
+      aiSecurityMock,
+      userContext,
+    );
+    await execTool(tools.getDealsSummary, {});
     expect(prismaMock.withTenantContext).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-tools' }),
       expect.any(Function),
@@ -640,15 +673,23 @@ describe('AI Tools Phase 3', () => {
   });
 
   it('deals tool getTopDeals: calls withTenantContext', async () => {
-    const tools = buildDealsTools(prismaMock, aiSecurityMock, userContext);
-    await (tools.getTopDeals as any).execute({ limit: 5 });
+    const tools = buildDealsTools(
+      prismaMock as unknown as PrismaService,
+      aiSecurityMock,
+      userContext,
+    );
+    await execTool(tools.getTopDeals, { limit: 5 });
     expect(prismaMock.withTenantContext).toHaveBeenCalledTimes(1);
     expect(txMock.deal.findMany).toHaveBeenCalled();
   });
 
   it('tasks tool getTasks: calls withTenantContext', async () => {
-    const tools = buildTasksTools(prismaMock, aiSecurityMock, userContext);
-    await (tools.getTasks as any).execute({ limit: 5 });
+    const tools = buildTasksTools(
+      prismaMock as unknown as PrismaService,
+      aiSecurityMock,
+      userContext,
+    );
+    await execTool(tools.getTasks, { limit: 5 });
     expect(prismaMock.withTenantContext).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-tools' }),
       expect.any(Function),
@@ -658,8 +699,12 @@ describe('AI Tools Phase 3', () => {
   });
 
   it('tasks tool createTask: calls withTenantContext', async () => {
-    const tools = buildTasksTools(prismaMock, aiSecurityMock, userContext);
-    await (tools.createTask as any).execute({ title: 'Test Task' });
+    const tools = buildTasksTools(
+      prismaMock as unknown as PrismaService,
+      aiSecurityMock,
+      userContext,
+    );
+    await execTool(tools.createTask, { title: 'Test Task' });
     expect(prismaMock.withTenantContext).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-tools' }),
       expect.any(Function),
@@ -673,8 +718,12 @@ describe('AI Tools Phase 3', () => {
       id: 'task-1',
       status: 'PENDING',
     });
-    const tools = buildTasksTools(prismaMock, aiSecurityMock, userContext);
-    await (tools.updateTaskStatus as any).execute({
+    const tools = buildTasksTools(
+      prismaMock as unknown as PrismaService,
+      aiSecurityMock,
+      userContext,
+    );
+    await execTool(tools.updateTaskStatus, {
       taskId: 'task-1',
       status: 'COMPLETED',
     });
@@ -684,8 +733,12 @@ describe('AI Tools Phase 3', () => {
   });
 
   it('tasks tool getMeetings: calls withTenantContext', async () => {
-    const tools = buildTasksTools(prismaMock, aiSecurityMock, userContext);
-    await (tools.getMeetings as any).execute({ limit: 5 });
+    const tools = buildTasksTools(
+      prismaMock as unknown as PrismaService,
+      aiSecurityMock,
+      userContext,
+    );
+    await execTool(tools.getMeetings, { limit: 5 });
     expect(prismaMock.withTenantContext).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-tools' }),
       expect.any(Function),
@@ -696,12 +749,12 @@ describe('AI Tools Phase 3', () => {
 
   it('quotations tool getQuotations: calls withTenantContext', async () => {
     const tools = buildQuotationsTools(
-      prismaMock,
+      prismaMock as unknown as PrismaService,
       aiSecurityMock,
       userContext,
       encMock,
     );
-    await (tools.getQuotations as any).execute({ limit: 5 });
+    await execTool(tools.getQuotations, { limit: 5 });
     expect(prismaMock.withTenantContext).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-tools' }),
       expect.any(Function),
@@ -718,17 +771,27 @@ describe('AI Tools Phase 3', () => {
       getLeadsVisibilityFilter: jest
         .fn()
         .mockReturnValue({ tenantId: 'tenant-A', deletedAt: null }),
-    };
+    } as unknown as AiSecurityService;
     const secB = {
       ...aiSecurityMock,
       getLeadsVisibilityFilter: jest
         .fn()
         .mockReturnValue({ tenantId: 'tenant-B', deletedAt: null }),
-    };
-    const toolsA = buildLeadsTools(prismaMock, secA, contextA, encMock);
-    const toolsB = buildLeadsTools(prismaMock, secB, contextB, encMock);
-    await (toolsA.getLeads as any).execute({ limit: 5 });
-    await (toolsB.getLeads as any).execute({ limit: 5 });
+    } as unknown as AiSecurityService;
+    const toolsA = buildLeadsTools(
+      prismaMock as unknown as PrismaService,
+      secA,
+      contextA,
+      encMock,
+    );
+    const toolsB = buildLeadsTools(
+      prismaMock as unknown as PrismaService,
+      secB,
+      contextB,
+      encMock,
+    );
+    await execTool(toolsA.getLeads, { limit: 5 });
+    await execTool(toolsB.getLeads, { limit: 5 });
     expect(executedContexts[0].tenantId).toBe('tenant-A');
     expect(executedContexts[1].tenantId).toBe('tenant-B');
   });

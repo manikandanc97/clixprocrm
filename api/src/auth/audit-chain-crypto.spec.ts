@@ -1,48 +1,72 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { PrismaService } from '../prisma/prisma.service';
 import {
   AuditLogSealInput,
   computeAuditRecordHash,
 } from '../common/audit/audit-crypto.util';
 import { AuditLoggerService } from '../common/audit/audit-logger.service';
 
+interface MockAuditLogRow {
+  id?: string;
+  tenantId?: string | null;
+  action?: string;
+  details?: unknown;
+  previousHash?: string | null;
+  [key: string]: unknown;
+}
+
 describe('P1 Cryptographic Tamper Detection & Audit Chain Suite', () => {
-  let mockPrisma: any;
   let auditLogger: AuditLoggerService;
-  let storedLogs: any[] = [];
+  let storedLogs: MockAuditLogRow[] = [];
 
   const TEST_SECRET = 'test_audit_hmac_secret_2026_super_secure';
 
   beforeEach(() => {
     storedLogs = [];
 
-    mockPrisma = {
+    const mockPrisma = {
       $executeRawUnsafe: jest.fn().mockResolvedValue(1),
-      $transaction: jest.fn().mockImplementation((cb) => cb(mockPrisma)),
+      $transaction: jest.fn(),
       auditLog: {
-        findFirst: jest.fn().mockImplementation(({ where }) => {
-          const tenantId = where?.tenantId;
-          const matching = storedLogs.filter((l) =>
-            tenantId !== undefined ? l.tenantId === tenantId : true,
-          );
-          return Promise.resolve(matching[matching.length - 1] || null);
-        }),
-        findMany: jest.fn().mockImplementation(({ where }) => {
-          const tenantId = where?.tenantId;
-          const matching = storedLogs.filter((l) =>
-            tenantId !== undefined ? l.tenantId === tenantId : true,
-          );
-          return Promise.resolve([...matching]);
-        }),
-        create: jest.fn().mockImplementation(({ data }) => {
-          const record = { ...data };
-          storedLogs.push(record);
-          return Promise.resolve(record);
-        }),
+        findFirst: jest
+          .fn()
+          .mockImplementation(
+            ({ where }: { where?: { tenantId?: string | null } }) => {
+              const tenantId = where?.tenantId;
+              const matching = storedLogs.filter((l) =>
+                tenantId !== undefined ? l.tenantId === tenantId : true,
+              );
+              return Promise.resolve(matching[matching.length - 1] || null);
+            },
+          ),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            ({ where }: { where?: { tenantId?: string | null } }) => {
+              const tenantId = where?.tenantId;
+              const matching = storedLogs.filter((l) =>
+                tenantId !== undefined ? l.tenantId === tenantId : true,
+              );
+              return Promise.resolve([...matching]);
+            },
+          ),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: MockAuditLogRow }) => {
+            const record: MockAuditLogRow = { ...data };
+            storedLogs.push(record);
+            return Promise.resolve(record);
+          }),
       },
     };
+    mockPrisma.$transaction.mockImplementation(
+      (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+    );
 
-    auditLogger = new AuditLoggerService(mockPrisma);
+    auditLogger = new AuditLoggerService(
+      mockPrisma as unknown as PrismaService,
+    );
   });
 
   describe('1. Cryptographic Record Sealing', () => {

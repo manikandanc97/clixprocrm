@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import {
   formatCurrency,
   toNumber,
@@ -23,9 +24,9 @@ export function checkIsInvoiceOverdue(
 }
 
 export interface InvoiceStatItem {
-  totalAmount: any;
-  paidAmount: any;
-  balanceAmount?: any;
+  totalAmount: Prisma.Decimal | number | string | null;
+  paidAmount: Prisma.Decimal | number | string | null;
+  balanceAmount?: Prisma.Decimal | number | string | null;
   status: string;
   dueDate: Date | null;
 }
@@ -93,11 +94,50 @@ export function calculateInvoiceSummaryStats(
   };
 }
 
-export function mapInvoiceRecordToDto(inv: any, fallbackCurrency: string) {
+export interface InvoiceRecordInput {
+  id: string;
+  tenantId: string;
+  customerId?: string | null;
+  companyId?: string | null;
+  dealId?: string | null;
+  quotationId?: string | null;
+  invoiceNumber?: string | null;
+  invoiceDate?: Date | string | null;
+  dueDate?: Date | string | null;
+  currency?: string | null;
+  paymentTerms?: string | null;
+  status: string;
+  subtotal?: Prisma.Decimal | number | string | null;
+  discountAmount?: Prisma.Decimal | number | string | null;
+  taxableAmount?: Prisma.Decimal | number | string | null;
+  cgstAmount?: Prisma.Decimal | number | string | null;
+  sgstAmount?: Prisma.Decimal | number | string | null;
+  igstAmount?: Prisma.Decimal | number | string | null;
+  roundOff?: Prisma.Decimal | number | string | null;
+  totalAmount?: Prisma.Decimal | number | string | null;
+  amount?: Prisma.Decimal | number | string | null;
+  paidAmount?: Prisma.Decimal | number | string | null;
+  balanceAmount?: Prisma.Decimal | number | string | null;
+  customer?: unknown;
+  company?: unknown;
+  deal?: unknown;
+  quotation?: unknown;
+  items?: unknown;
+  payments?: unknown;
+  notes?: string | null;
+  terms?: string | null;
+  createdAt?: Date | string | null;
+  updatedAt?: Date | string | null;
+}
+
+export function mapInvoiceRecordToDto(
+  inv: InvoiceRecordInput,
+  fallbackCurrency: string,
+) {
   const tot = toNumber(inv.totalAmount || inv.amount);
   const pd = toNumber(inv.paidAmount);
   const bal = toNumber(inv.balanceAmount) || tot - pd;
-  const isOverdue = checkIsInvoiceOverdue(inv.dueDate, bal, inv.status);
+  const isOverdue = checkIsInvoiceOverdue(inv.dueDate ?? null, bal, inv.status);
   const displayStatus =
     isOverdue && inv.status !== 'CANCELLED' && inv.status !== 'VOID'
       ? 'OVERDUE'

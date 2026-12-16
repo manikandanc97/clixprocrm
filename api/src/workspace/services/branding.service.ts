@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import sharp from 'sharp';
+import { getErrorMessage } from '../../common/types/error.types';
 
 export interface ProcessedLogoResult {
   storageUrl: string;
@@ -62,9 +63,9 @@ export class BrandingService {
         }
       }
       this.bucketChecked = true;
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Storage bucket initialization notice: ${err?.message || err}`,
+        `Storage bucket initialization notice: ${getErrorMessage(err)}`,
       );
       this.bucketChecked = true; // Avoid repeated retries
     }
@@ -77,6 +78,7 @@ export class BrandingService {
     buffer: Buffer,
     originalFilename?: string,
   ): { mimeType: string; format: string } {
+    void originalFilename;
     if (!buffer || buffer.length === 0) {
       throw new BadRequestException('Image file buffer is empty');
     }
@@ -151,8 +153,8 @@ export class BrandingService {
           lossless: false,
         })
         .toBuffer();
-    } catch (err: any) {
-      this.logger.error(`Sharp WebP conversion error: ${err?.message || err}`);
+    } catch (err: unknown) {
+      this.logger.error(`Sharp WebP conversion error: ${getErrorMessage(err)}`);
       throw new BadRequestException('Failed to process image file');
     }
   }
@@ -165,13 +167,12 @@ export class BrandingService {
   async extractDominantColor(buffer: Buffer): Promise<string> {
     try {
       // Downscale to 80x80 for fast and statistically representative pixel sampling
-      const { data, info } = await sharp(buffer)
+      const { data } = await sharp(buffer)
         .resize(80, 80, { fit: 'inside' })
         .ensureAlpha()
         .raw()
         .toBuffer({ resolveWithObject: true });
 
-      const pixelCount = info.width * info.height;
       const clusters: Map<
         string,
         { count: number; r: number; g: number; b: number; score: number }
@@ -277,9 +278,9 @@ export class BrandingService {
       const hex = `#${avgR.toString(16).padStart(2, '0')}${avgG.toString(16).padStart(2, '0')}${avgB.toString(16).padStart(2, '0')}`;
       this.logger.log(`Extracted dominant brand color: ${hex}`);
       return hex;
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Dominant color extraction fallback: ${err?.message || err}`,
+        `Dominant color extraction fallback: ${getErrorMessage(err)}`,
       );
       return DEFAULT_PRIMARY_COLOR;
     }
@@ -407,9 +408,9 @@ export class BrandingService {
     // 7. Clean up staging raw media file asynchronously
     try {
       await supabase.storage.from(BUCKET_NAME).remove([rawStoragePath]);
-    } catch (cleanupErr: any) {
+    } catch (cleanupErr: unknown) {
       this.logger.warn(
-        `Staging raw media cleanup notice: ${cleanupErr?.message || cleanupErr}`,
+        `Staging raw media cleanup notice: ${getErrorMessage(cleanupErr)}`,
       );
     }
 
@@ -689,9 +690,9 @@ export class BrandingService {
     // 6. Clean up staging raw media file asynchronously
     try {
       await supabase.storage.from(BUCKET_NAME).remove([rawStoragePath]);
-    } catch (cleanupErr: any) {
+    } catch (cleanupErr: unknown) {
       this.logger.warn(
-        `Staging raw avatar cleanup notice: ${cleanupErr?.message || cleanupErr}`,
+        `Staging raw avatar cleanup notice: ${getErrorMessage(cleanupErr)}`,
       );
     }
 

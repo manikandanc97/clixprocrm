@@ -7,9 +7,15 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { getErrorMessage } from '../common/types/error.types';
+import type { TenantRequest } from '../common/types/request.types';
+import {
+  assertTenantRequest,
+  getRequestIp,
+  getRequestUserAgent,
+} from '../common/types/request.types';
 import {
   checkRateLimit,
-  getClientIp,
   incrementRateLimit,
   RATE_LIMITS,
 } from '../common/utils/rate-limit.util';
@@ -29,14 +35,15 @@ export class PrivacyController {
 
   @UseGuards(SupabaseAuthGuard, TenantGuard)
   @Get('export-data')
-  async exportUserData(@Req() req: any) {
-    const userId = req.user.id || req.user.sub;
+  async exportUserData(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const tenantId = req.tenantId;
-    const ip = getClientIp(req);
-    const userAgent = req.headers?.['user-agent'];
+    const ip = getRequestIp(req);
+    const userAgent = getRequestUserAgent(req);
 
     // Rate limit per user
-    const identifier = `privacy:export:${userId}:${ip}`;
+    const identifier = `privacy:export:${userId}:${ip || '127.0.0.1'}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.EXPORT);
     if (!rateLimit.allowed) {
       const waitSec = Math.ceil(
@@ -217,10 +224,10 @@ export class PrivacyController {
         success: true,
         data: exportData,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (err instanceof HttpException) throw err;
       this.logger.error(
-        `Failed to export privacy data for user ${userId}: ${err?.message || err}`,
+        `Failed to export privacy data for user ${userId}: ${getErrorMessage(err)}`,
       );
       throw new HttpException(
         'Failed to generate privacy data export. Please try again later.',

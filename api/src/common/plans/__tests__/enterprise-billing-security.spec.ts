@@ -6,10 +6,8 @@ import { SubscriptionEntitlementService } from '../subscription-entitlement.serv
 
 describe('Enterprise Billing & Entitlement Security Tests', () => {
   let service: SubscriptionEntitlementService;
-  let prisma: PrismaService;
-  let billingGateway: BillingGatewayService;
 
-  const mockPrisma: any = {
+  const mockPrisma = {
     tenant: {
       findUnique: jest.fn(),
       update: jest.fn(),
@@ -55,7 +53,7 @@ describe('Enterprise Billing & Entitlement Security Tests', () => {
     auditLog: {
       create: jest.fn(),
     },
-    $transaction: jest.fn((callback) => callback(mockPrisma)),
+    $transaction: jest.fn(),
   };
 
   const mockBillingGateway = {
@@ -65,6 +63,9 @@ describe('Enterprise Billing & Entitlement Security Tests', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.$transaction.mockImplementation(
+      (callback: (tx: typeof mockPrisma) => unknown) => callback(mockPrisma),
+    );
     mockPrisma.plan.findFirst.mockResolvedValue(null);
     mockPrisma.plan.findMany.mockResolvedValue([]);
     mockPrisma.attachment.aggregate.mockResolvedValue({
@@ -97,8 +98,6 @@ describe('Enterprise Billing & Entitlement Security Tests', () => {
     service = module.get<SubscriptionEntitlementService>(
       SubscriptionEntitlementService,
     );
-    prisma = module.get<PrismaService>(PrismaService);
-    billingGateway = module.get<BillingGatewayService>(BillingGatewayService);
   });
 
   describe('1. Super Admin / Platform Internal Tenant Isolation', () => {
@@ -267,17 +266,14 @@ describe('Enterprise Billing & Entitlement Security Tests', () => {
       mockPrisma.tenantUser.count.mockResolvedValue(3);
       mockPrisma.platformSubscription.findFirst.mockResolvedValue(null);
 
-      const result = await service.verifyAndActivatePayment(
-        'customer-tenant-1',
-        {
-          orderId: 'order_valid_123',
-          paymentId: 'pay_valid_456',
-          signature: 'valid_sig_hash',
-          planId: 'starter',
-          seats: 3,
-          billingCycle: 'monthly',
-        },
-      );
+      await service.verifyAndActivatePayment('customer-tenant-1', {
+        orderId: 'order_valid_123',
+        paymentId: 'pay_valid_456',
+        signature: 'valid_sig_hash',
+        planId: 'starter',
+        seats: 3,
+        billingCycle: 'monthly',
+      });
 
       expect(mockPrisma.$transaction).toHaveBeenCalled();
       expect(mockPrisma.tenant.update).toHaveBeenCalledWith(
@@ -286,7 +282,7 @@ describe('Enterprise Billing & Entitlement Security Tests', () => {
           data: expect.objectContaining({
             plan: 'starter',
             subscriptionStatus: 'ACTIVE',
-          }),
+          }) as unknown,
         }),
       );
       expect(mockPrisma.platformPayment.create).toHaveBeenCalled();

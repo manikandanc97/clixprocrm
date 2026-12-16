@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -17,7 +18,7 @@ export class PlatformAuditLogsService {
     const limit = Math.max(1, Math.min(query.limit || 20, 1000));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.AuditLogWhereInput = {};
 
     if (query.tenantId) {
       where.tenantId = query.tenantId;

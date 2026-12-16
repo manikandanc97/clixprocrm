@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { HeaderValue, ParsedMail, simpleParser } from 'mailparser';
+import { ParsedMail, simpleParser } from 'mailparser';
+import { getErrorMessage } from '../../common/types/error.types';
 
 export interface ParsedEmailAttachment {
   fileName: string;
@@ -55,10 +56,12 @@ export class MimeParserService {
 
       // 2. In-Reply-To extraction
       let inReplyTo: string | null = null;
-      if (parsed.inReplyTo) {
-        inReplyTo = Array.isArray(parsed.inReplyTo)
-          ? parsed.inReplyTo[0]?.trim() || null
-          : String(parsed.inReplyTo).trim() || null;
+      const rawInReplyTo: unknown = parsed.inReplyTo;
+      if (Array.isArray(rawInReplyTo)) {
+        const first: unknown = rawInReplyTo[0];
+        inReplyTo = typeof first === 'string' ? first.trim() || null : null;
+      } else if (typeof rawInReplyTo === 'string') {
+        inReplyTo = rawInReplyTo.trim() || null;
       }
 
       // 3. References extraction
@@ -141,17 +144,20 @@ export class MimeParserService {
 
       // 11. Curated allowed headers only
       const headers: Record<string, string> = {};
-      if (parsed.headerLines && Array.isArray(parsed.headerLines)) {
-        for (const h of parsed.headerLines) {
-          const lowerKey = (h.key || '').toLowerCase();
-          if (ALLOWED_HEADER_KEYS.has(lowerKey)) {
-            const colonIdx = h.line.indexOf(':');
-            const val =
-              colonIdx !== -1
-                ? h.line.slice(colonIdx + 1).trim()
-                : h.line.trim();
-            headers[lowerKey] = val;
-          }
+      const headerLines: ReadonlyArray<{ key?: string; line?: string }> =
+        Array.isArray(parsed.headerLines)
+          ? (parsed.headerLines as ReadonlyArray<{
+              key?: string;
+              line?: string;
+            }>)
+          : [];
+      for (const h of headerLines) {
+        const lowerKey = (h.key || '').toLowerCase();
+        if (ALLOWED_HEADER_KEYS.has(lowerKey) && typeof h.line === 'string') {
+          const colonIdx = h.line.indexOf(':');
+          const val =
+            colonIdx !== -1 ? h.line.slice(colonIdx + 1).trim() : h.line.trim();
+          headers[lowerKey] = val;
         }
       }
 
@@ -166,9 +172,10 @@ export class MimeParserService {
           const contentId = att.cid
             ? att.cid.replace(/^<|>$/g, '').trim()
             : null;
+          const attWithDisposition = att as { disposition?: string };
           const isInline =
             !!att.related ||
-            (att as any).disposition === 'inline' ||
+            attWithDisposition.disposition === 'inline' ||
             Boolean(contentId);
 
           attachments.push({
@@ -199,13 +206,13 @@ export class MimeParserService {
         headers,
         attachments,
       };
-    } catch (err: any) {
-      this.logger.error(`MIME parse error: ${err?.message || err}`);
+    } catch (err: unknown) {
+      this.logger.error(`MIME parse error: ${getErrorMessage(err)}`);
       throw err;
     }
   }
 
-  private headerValueToString(val: HeaderValue): string {
+  private headerValueToString(val: unknown): string {
     if (!val) return '';
     if (typeof val === 'string') return val;
     if (typeof val === 'number' || typeof val === 'boolean') return String(val);
@@ -214,10 +221,10 @@ export class MimeParserService {
     }
     if (typeof val === 'object') {
       if ('value' in val) {
-        return this.headerValueToString((val as any).value);
+        return this.headerValueToString(val.value);
       }
       return JSON.stringify(val);
     }
-    return String(val);
+    return '';
   }
 }

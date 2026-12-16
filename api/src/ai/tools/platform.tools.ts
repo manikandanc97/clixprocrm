@@ -1,6 +1,8 @@
+import { Prisma, TenantStatus } from '@prisma/client';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { CANONICAL_PLANS } from '../../common/plans/plan-definitions.constant';
+import { getErrorMessage } from '../../common/types/error.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiSecurityService, UserSecurityContext } from '../ai-security.service';
 
@@ -28,7 +30,7 @@ export function buildPlatformTools(
     getPlatformOverview: tool({
       description:
         'Get platform-wide overview statistics for Superadmin: active tenants, total users, leads/deals metrics, plan distribution, and recent organizations.',
-      parameters: z.object({}),
+      inputSchema: z.object({}),
       execute: async () => {
         const toolName = 'getPlatformOverview';
         try {
@@ -110,27 +112,28 @@ export function buildPlatformTools(
           );
 
           return overview;
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
             {
-              error: e.message,
+              error: message,
             },
           );
           return {
             error: 'Failed to fetch platform overview.',
-            details: e.message,
+            details: message,
           };
         }
       },
-    } as any),
+    }),
 
     getPlatformAnalytics: tool({
       description:
         'Get platform revenue, estimated MRR & ARR in INR, tenant counts, and monthly onboarding growth trends.',
-      parameters: z.object({}),
+      inputSchema: z.object({}),
       execute: async () => {
         const toolName = 'getPlatformAnalytics';
         try {
@@ -209,27 +212,28 @@ export function buildPlatformTools(
           );
 
           return analytics;
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
             {
-              error: e.message,
+              error: message,
             },
           );
           return {
             error: 'Failed to fetch platform analytics.',
-            details: e.message,
+            details: getErrorMessage(e),
           };
         }
       },
-    } as any),
+    }),
 
     listPlatformOrganizations: tool({
       description:
         'List tenant organizations across the platform with filtering by status, plan, search name, or limit.',
-      parameters: z.object({
+      inputSchema: z.object({
         status: z
           .string()
           .optional()
@@ -259,8 +263,8 @@ export function buildPlatformTools(
           const { status, plan, search, limit = 10 } = args;
           const safeLimit = Math.max(1, Math.min(limit, 50));
 
-          const where: any = {};
-          if (status) where.status = status;
+          const where: Prisma.TenantWhereInput = {};
+          if (status) where.status = status as TenantStatus;
           if (plan) where.plan = plan;
           if (search) {
             where.OR = [
@@ -308,24 +312,25 @@ export function buildPlatformTools(
             userCount: o._count.users,
             createdAt: o.createdAt.toISOString(),
           }));
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
             {
-              error: e.message,
+              error: message,
             },
           );
-          return { error: 'Failed to list organizations.', details: e.message };
+          return { error: 'Failed to list organizations.', details: message };
         }
       },
-    } as any),
+    }),
 
     getPlatformAuditLogs: tool({
       description:
         'Get latest platform security audit logs and administrative events across the platform.',
-      parameters: z.object({
+      inputSchema: z.object({
         limit: z
           .number()
           .optional()
@@ -345,7 +350,7 @@ export function buildPlatformTools(
           const { limit = 10, module: mod } = args;
           const safeLimit = Math.max(1, Math.min(limit, 50));
 
-          const where: any = {};
+          const where: Prisma.AuditLogWhereInput = {};
           if (mod) where.module = mod;
 
           const logs = await prisma.withTenantContext(
@@ -381,27 +386,28 @@ export function buildPlatformTools(
             tenantId: log.tenantId,
             createdAt: log.createdAt.toISOString(),
           }));
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
             {
-              error: e.message,
+              error: message,
             },
           );
           return {
             error: 'Failed to fetch platform audit logs.',
-            details: e.message,
+            details: getErrorMessage(e),
           };
         }
       },
-    } as any),
+    }),
 
     getPlatformUsersSummary: tool({
       description:
         'Get summary of platform users, active users count, and platform super-administrators.',
-      parameters: z.object({
+      inputSchema: z.object({
         limit: z.number().optional().describe('Max users to list (default 10)'),
       }),
       execute: async (args: { limit?: number }) => {
@@ -453,27 +459,28 @@ export function buildPlatformTools(
               createdAt: u.createdAt.toISOString(),
             })),
           };
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
             {
-              error: e.message,
+              error: message,
             },
           );
           return {
             error: 'Failed to fetch platform users summary.',
-            details: e.message,
+            details: getErrorMessage(e),
           };
         }
       },
-    } as any),
+    }),
 
     getPlatformSecurityStatus: tool({
       description:
         'Get platform security telemetry, emergency status, active threat posture, and recent security incident summaries.',
-      parameters: z.object({}),
+      inputSchema: z.object({}),
       execute: async () => {
         const toolName = 'getPlatformSecurityStatus';
         try {
@@ -509,45 +516,47 @@ export function buildPlatformTools(
           );
 
           return securitySummary;
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
             {
-              error: e.message,
+              error: message,
             },
           );
           return {
             error: 'Failed to fetch platform security status.',
-            details: e.message,
+            details: getErrorMessage(e),
           };
         }
       },
-    } as any),
+    }),
 
     getPlatformAiMetrics: tool({
       description:
         'Get platform AI ecosystem configuration, global killswitch status, and configured AI models catalog.',
-      parameters: z.object({}),
+      inputSchema: z.object({}),
       execute: async () => {
         const toolName = 'getPlatformAiMetrics';
         try {
-          const models = await (prisma as any).aiModel.findMany({
+          const models = await prisma.aiModel.findMany({
             orderBy: { sortOrder: 'asc' },
           });
 
           const summary = {
             globalAiEnabled: true,
             totalModels: models.length,
-            models: models.map((m: any) => ({
+            models: models.map((m) => ({
               id: m.id,
               modelKey: m.modelKey,
               displayName: m.displayName,
               provider: m.provider,
               isAvailable: m.isAvailable,
               status: m.status,
-              dailyTokenLimit: m.dailyTokenLimit,
+              dailyTokenLimit: (m as { dailyTokenLimit?: number | null })
+                .dailyTokenLimit,
             })),
           };
 
@@ -561,27 +570,28 @@ export function buildPlatformTools(
           );
 
           return summary;
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
             {
-              error: e.message,
+              error: message,
             },
           );
           return {
             error: 'Failed to fetch platform AI metrics.',
-            details: e.message,
+            details: getErrorMessage(e),
           };
         }
       },
-    } as any),
+    }),
 
     performDeepPlatformDiagnosis: tool({
       description:
         'Perform a multi-dimensional platform deep analysis: tenant health, growth velocity, MRR breakdown, security events, and AI health score.',
-      parameters: z.object({}),
+      inputSchema: z.object({}),
       execute: async () => {
         const toolName = 'performDeepPlatformDiagnosis';
         try {
@@ -690,21 +700,22 @@ export function buildPlatformTools(
           );
 
           return deepReport;
-        } catch (e: any) {
+        } catch (e: unknown) {
+          const message = getErrorMessage(e);
           await aiSecurityService.logToolExecution(
             userContext,
             toolName,
             'ERROR',
             {
-              error: e.message,
+              error: message,
             },
           );
           return {
             error: 'Failed to perform deep platform diagnosis.',
-            details: e.message,
+            details: getErrorMessage(e),
           };
         }
       },
-    } as any),
+    }),
   };
 }

@@ -1,4 +1,6 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { EventType, Prisma } from '@prisma/client';
+import type { AuthenticatedUser } from '../../auth/supabase-guard-cache.util';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { formatDate } from '../../common/utils/crm-formatters.util';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -12,8 +14,35 @@ export class MeetingsService {
     private readonly enc: EncryptionService,
   ) {}
 
+  private extractUserIdentity(
+    user:
+      | AuthenticatedUser
+      | { id?: string; sub?: string; role?: unknown }
+      | string,
+  ) {
+    if (typeof user === 'string') {
+      return { userId: user, role: '', isAdmin: false };
+    }
+    const userId = user.id || user.sub || '';
+    const roleObj =
+      typeof user.role === 'object' && user.role !== null
+        ? (user.role as { name?: unknown })
+        : null;
+    const rawRole = roleObj
+      ? typeof roleObj.name === 'string'
+        ? roleObj.name
+        : ''
+      : typeof user.role === 'string'
+        ? user.role
+        : '';
+    const role = rawRole.toUpperCase().replace(/[\s_]+/g, '');
+    const isAdmin =
+      role === 'ADMIN' || role === 'SUPERADMIN' || role === 'OWNER';
+    return { userId, role, isAdmin };
+  }
+
   private async checkConflict(
-    tx: any,
+    tx: Prisma.TransactionClient,
     tenantId: string,
     ownerId: string,
     startTime: Date,
@@ -44,25 +73,35 @@ export class MeetingsService {
     }
   }
 
-  private async getManagedUsers(tx: any, tenantId: string, userId: string) {
+  private async getManagedUsers(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    userId: string,
+  ) {
     const subordinates = await tx.tenantUser.findMany({
       where: { tenantId, reportingManagerId: userId },
     });
-    return subordinates.map((s: any) => s.userId);
+    return subordinates.map((s) => s.userId);
   }
 
-  async createMeeting(tenantId: string, user: any, data: CreateMeetingDto) {
-    const userId = user.id || user.sub;
+  async createMeeting(
+    tenantId: string,
+    user:
+      | AuthenticatedUser
+      | { id?: string; sub?: string; role?: unknown }
+      | string,
+    data: CreateMeetingDto,
+  ) {
+    const { userId } = this.extractUserIdentity(user);
     const ownerId = data.ownerId || userId;
     const assignedToId = data.assignedToId || userId;
 
     const start = new Date(data.startTime);
     const end = new Date(data.endTime);
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       await this.checkConflict(tx, tenantId, ownerId, start, end);
 
-      // @ts-ignore
       const meeting = await tx.meeting.create({
         data: {
           tenantId,
@@ -71,7 +110,9 @@ export class MeetingsService {
           endTime: end,
           location: this.enc.encrypt(data.location || null),
           isOnline: data.isOnline || false,
-          type: data.type || 'MEETING',
+          type: (typeof data.type === 'string'
+            ? data.type
+            : 'MEETING') as EventType,
           description: this.enc.encrypt(data.description || null),
           isAllDay: data.isAllDay || false,
           assignedToId: assignedToId,
@@ -118,21 +159,16 @@ export class MeetingsService {
 
   async updateMeeting(
     tenantId: string,
-    user: any,
+    user:
+      | AuthenticatedUser
+      | { id?: string; sub?: string; role?: unknown }
+      | string,
     id: string,
     data: UpdateMeetingDto,
   ) {
-    const userId = user.id || user.sub;
-    const rawRole =
-      typeof user.role === 'object'
-        ? user.role?.name || ''
-        : String(user.role || '');
-    const role = rawRole.toUpperCase().replace(/[\s_]+/g, '');
-    const isAdmin =
-      role === 'ADMIN' || role === 'SUPERADMIN' || role === 'OWNER';
+    const { userId, role, isAdmin } = this.extractUserIdentity(user);
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
-      // @ts-ignore
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const existing = await tx.meeting.findUnique({ where: { id, tenantId } });
       if (!existing)
         throw new HttpException('Meeting not found', HttpStatus.NOT_FOUND);
@@ -145,8 +181,8 @@ export class MeetingsService {
       if (role === 'MANAGER') {
         const managed = await this.getManagedUsers(tx, tenantId, userId);
         if (
-          managed.includes(existing.ownerId) ||
-          managed.includes(existing.assignedToId)
+          (existing.ownerId && managed.includes(existing.ownerId)) ||
+          (existing.assignedToId && managed.includes(existing.assignedToId))
         )
           isManager = true;
       }
@@ -169,7 +205,7 @@ export class MeetingsService {
         );
       }
 
-      const updateData: any = {
+      const updateData: Prisma.MeetingUncheckedUpdateInput = {
         ...(data.title && { title: data.title }),
         ...(data.startTime && { startTime: new Date(data.startTime) }),
         ...(data.endTime && { endTime: new Date(data.endTime) }),
@@ -205,7 +241,6 @@ export class MeetingsService {
         });
       }
 
-      // @ts-ignore
       const updated = await tx.meeting.update({
         where: { id, tenantId },
         data: updateData,
@@ -215,18 +250,17 @@ export class MeetingsService {
     });
   }
 
-  async deleteMeeting(tenantId: string, user: any, id: string) {
-    const userId = user.id || user.sub;
-    const rawRole =
-      typeof user.role === 'object'
-        ? user.role?.name || ''
-        : String(user.role || '');
-    const role = rawRole.toUpperCase().replace(/[\s_]+/g, '');
-    const isAdmin =
-      role === 'ADMIN' || role === 'SUPERADMIN' || role === 'OWNER';
+  async deleteMeeting(
+    tenantId: string,
+    user:
+      | AuthenticatedUser
+      | { id?: string; sub?: string; role?: unknown }
+      | string,
+    id: string,
+  ) {
+    const { userId, role, isAdmin } = this.extractUserIdentity(user);
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
-      // @ts-ignore
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const existing = await tx.meeting.findUnique({ where: { id, tenantId } });
       if (!existing)
         throw new HttpException('Meeting not found', HttpStatus.NOT_FOUND);
@@ -237,7 +271,8 @@ export class MeetingsService {
 
       if (role === 'MANAGER') {
         const managed = await this.getManagedUsers(tx, tenantId, userId);
-        if (managed.includes(existing.ownerId)) isManager = true;
+        if (existing.ownerId && managed.includes(existing.ownerId))
+          isManager = true;
       }
 
       if (!isOwner && !isAdmin && !isManager) {
@@ -254,7 +289,6 @@ export class MeetingsService {
         );
       }
 
-      // @ts-ignore
       return tx.meeting.update({
         where: { id, tenantId },
         data: {
@@ -267,25 +301,21 @@ export class MeetingsService {
 
   async getMeetings(
     tenantId: string,
-    user: any,
+    user:
+      | AuthenticatedUser
+      | { id?: string; sub?: string; role?: unknown }
+      | string,
     startDate?: string,
     endDate?: string,
   ) {
-    const userId = user.id || user.sub;
-    const rawRole =
-      typeof user.role === 'object'
-        ? user.role?.name || ''
-        : String(user.role || '');
-    const role = rawRole.toUpperCase().replace(/[\s_]+/g, '');
-    const isAdmin =
-      role === 'ADMIN' || role === 'SUPERADMIN' || role === 'OWNER';
+    const { userId, role, isAdmin } = this.extractUserIdentity(user);
 
     const start = startDate ? new Date(startDate) : new Date();
     const end = endDate
       ? new Date(endDate)
       : new Date(new Date().setMonth(new Date().getMonth() + 1));
 
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const managedUsers =
         role === 'MANAGER'
           ? await this.getManagedUsers(tx, tenantId, userId)
@@ -346,7 +376,7 @@ export class MeetingsService {
         }),
       ]);
 
-      const mappedMeetings = meetings.map((m: any) => ({
+      const mappedMeetings = meetings.map((m) => ({
         id: m.id,
         title:
           m.visibility === 'PRIVATE' && m.ownerId !== userId && !isAdmin
@@ -365,10 +395,10 @@ export class MeetingsService {
         isTask: false,
       }));
 
-      const mappedTasks = tasks.map((t: any) => ({
+      const mappedTasks = tasks.map((t) => ({
         id: t.id,
         title: `Task Due: ${t.title}`,
-        date: formatDate(t.dueDate),
+        date: formatDate(t.dueDate || new Date()),
         startTime: t.dueDate,
         endTime: t.dueDate,
         location: 'Task',
@@ -383,13 +413,14 @@ export class MeetingsService {
 
       return [...mappedMeetings, ...mappedTasks].sort(
         (a, b) =>
-          new Date(a.startTime).getTime() - new Date(b.startTime).getTime(),
+          (a.startTime ? new Date(a.startTime).getTime() : 0) -
+          (b.startTime ? new Date(b.startTime).getTime() : 0),
       );
     });
   }
 
   async getLeadMeetings(tenantId: string, leadId: string) {
-    return this.prisma.withTenantContext({ tenantId }, async (tx: any) => {
+    return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const meetings = await tx.meeting.findMany({
         where: { tenantId, leadId },
         include: {
@@ -398,7 +429,7 @@ export class MeetingsService {
         orderBy: { startTime: 'desc' },
       });
       // Decrypt sensitive meeting fields
-      return meetings.map((m: any) => ({
+      return meetings.map((m) => ({
         ...m,
         location: this.enc.decrypt(m.location),
         description: this.enc.decrypt(m.description),

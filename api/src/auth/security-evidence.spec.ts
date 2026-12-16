@@ -2,7 +2,7 @@ import { SecurityGovernanceService } from '../super-admin/services/security-gove
 
 describe('P7 Security Evidence Export & SHA-256 Sealing Suite', () => {
   let governanceService: SecurityGovernanceService;
-  let mockSecOps: any;
+  let mockSecOps: { getSecurityHealth: jest.Mock };
 
   beforeEach(() => {
     mockSecOps = {
@@ -12,12 +12,13 @@ describe('P7 Security Evidence Export & SHA-256 Sealing Suite', () => {
       }),
     };
 
+    type GovArgs = ConstructorParameters<typeof SecurityGovernanceService>;
     governanceService = new SecurityGovernanceService(
-      {} as any,
-      mockSecOps,
-      {} as any,
-      {} as any,
-      {} as any,
+      {} as unknown as GovArgs[0],
+      mockSecOps as unknown as GovArgs[1],
+      {} as unknown as GovArgs[2],
+      {} as unknown as GovArgs[3],
+      {} as unknown as GovArgs[4],
     );
   });
 
@@ -29,7 +30,11 @@ describe('P7 Security Evidence Export & SHA-256 Sealing Suite', () => {
       expect(report.checksum).toBeDefined();
       expect(report.checksum.length).toBe(64); // SHA-256 hex length
 
-      const parsed = JSON.parse(report.content);
+      const parsed = JSON.parse(report.content) as {
+        reportId: string;
+        controls: unknown[];
+        sha256Checksum: string;
+      };
       expect(parsed.reportId).toBeDefined();
       expect(parsed.controls.length).toBeGreaterThanOrEqual(15);
       expect(parsed.sha256Checksum).toBe(report.checksum);

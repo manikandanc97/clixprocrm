@@ -1,11 +1,24 @@
+import { EncryptionService } from '../../common/encryption/encryption.service';
+import { MediaQueueProducer } from '../../queue/producers/media-queue.producer';
+import { PrismaService } from '../../prisma/prisma.service';
+import { BrandingService } from './branding.service';
 import { WorkspaceService } from './workspace.service';
 
 describe('WorkspaceService Suite', () => {
   let service: WorkspaceService;
-  let mockPrisma: any;
-  let mockEnc: any;
-  let mockBrandingService: any;
-  let mockMediaQueueProducer: any;
+  let mockPrisma: {
+    tenant: { findUnique: jest.Mock; update: jest.Mock };
+  };
+  let mockEnc: { encrypt: jest.Mock; decrypt: jest.Mock };
+  let mockBrandingService: {
+    persistRawMedia: jest.Mock;
+    processAndUploadLogo: jest.Mock;
+    getPublicLogoUrl: jest.Mock;
+  };
+  let mockMediaQueueProducer: {
+    isQueueAvailable: jest.Mock;
+    enqueueBrandingMedia: jest.Mock;
+  };
 
   beforeEach(() => {
     mockPrisma = {
@@ -21,23 +34,34 @@ describe('WorkspaceService Suite', () => {
           brandPrimaryColor: '#10b981',
           plan: 'growth',
         }),
-        update: jest.fn().mockImplementation(async ({ data }) => ({
-          id: 'tenant-w1',
-          name: 'Acme Corp',
-          taxId: 'enc_tax_123',
-          address: 'enc_addr_123',
-          currency: 'INR',
-          timezone: 'ist',
-          logo: data.logo,
-          brandPrimaryColor: data.brandPrimaryColor,
-          plan: 'growth',
-        })),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({
+              data,
+            }: {
+              data: { logo?: string; brandPrimaryColor?: string };
+            }) =>
+              Promise.resolve({
+                id: 'tenant-w1',
+                name: 'Acme Corp',
+                taxId: 'enc_tax_123',
+                address: 'enc_addr_123',
+                currency: 'INR',
+                timezone: 'ist',
+                logo: data.logo,
+                brandPrimaryColor: data.brandPrimaryColor,
+                plan: 'growth',
+              }),
+          ),
       },
     };
 
     mockEnc = {
-      encrypt: jest.fn((val) => `enc_${val}`),
-      decrypt: jest.fn((val) => (val ? val.replace('enc_', '') : '')),
+      encrypt: jest.fn((val: string) => `enc_${val}`),
+      decrypt: jest.fn((val: string | null) =>
+        val ? val.replace('enc_', '') : '',
+      ),
     };
 
     mockBrandingService = {
@@ -68,10 +92,10 @@ describe('WorkspaceService Suite', () => {
     };
 
     service = new WorkspaceService(
-      mockPrisma,
-      mockEnc,
-      mockBrandingService,
-      mockMediaQueueProducer,
+      mockPrisma as unknown as PrismaService,
+      mockEnc as unknown as EncryptionService,
+      mockBrandingService as unknown as BrandingService,
+      mockMediaQueueProducer as unknown as MediaQueueProducer,
     );
   });
 
@@ -113,7 +137,7 @@ describe('WorkspaceService Suite', () => {
           workspace: expect.objectContaining({
             name: 'Acme Corp',
             logo: 'https://example.com/storage/workspace-logos/tenant-w1/logo.webp?v=12345',
-          }),
+          }) as unknown,
         }),
       );
     });

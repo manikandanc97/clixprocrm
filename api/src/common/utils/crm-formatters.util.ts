@@ -29,14 +29,11 @@ export function toNumber(value: unknown): number {
   return Number(value || 0);
 }
 
-function getSupportedCurrency(value?: string | null): string {
-  return 'INR';
-}
-
 export function formatCurrency(value: unknown, currency?: string): string {
-  return new Intl.NumberFormat('en-IN', {
+  const fmt = (currency && CURRENCY_FORMATS[currency]) || CURRENCY_FORMATS.INR;
+  return new Intl.NumberFormat(fmt.locale, {
     style: 'currency',
-    currency: 'INR',
+    currency: fmt.currency,
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   }).format(toNumber(value));

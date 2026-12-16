@@ -102,8 +102,10 @@ export class PlatformPlansService {
   async getPlans() {
     try {
       await this.seedCanonicalPlansIfEmpty();
-    } catch (err: any) {
-      this.logger.warn(`seedCanonicalPlansIfEmpty error: ${err.message}`);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `seedCanonicalPlansIfEmpty error: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     try {
@@ -153,14 +155,14 @@ export class PlatformPlansService {
 
       const calculatedARR = calculatedMRR * 12;
       const activePlansCount = plans.filter(
-        (p: any) => p.status === 'ACTIVE',
+        (p) => p.status === 'ACTIVE',
       ).length;
 
-      const formattedPlans = plans.map((p: any) => {
+      const formattedPlans = plans.map((p) => {
         const tenantCount = distribution[p.id.toLowerCase()] || 0;
         const allowedModels = (p.aiEntitlements || [])
-          .filter((e: any) => e.isEnabled && e.model)
-          .map((e: any) => ({
+          .filter((e) => e.isEnabled && e.model)
+          .map((e) => ({
             id: e.model.id,
             modelKey: e.model.modelKey,
             displayName: e.model.displayName,
@@ -169,8 +171,8 @@ export class PlatformPlansService {
           }));
 
         const allowedModelIds = (p.aiEntitlements || [])
-          .filter((e: any) => e.isEnabled && e.model)
-          .map((e: any) => e.model.id);
+          .filter((e) => e.isEnabled && e.model)
+          .map((e) => e.model.id);
 
         return {
           id: p.id,
@@ -220,7 +222,7 @@ export class PlatformPlansService {
         plans: formattedPlans,
         distribution,
         featureCatalog: FEATURE_CATALOG,
-        aiModels: aiModels.map((m: any) => ({
+        aiModels: aiModels.map((m) => ({
           id: m.id,
           modelKey: m.modelKey,
           displayName: m.displayName,
@@ -235,8 +237,10 @@ export class PlatformPlansService {
           hasBillingData: totalOrganizations > 0,
         },
       };
-    } catch (err: any) {
-      this.logger.error(`getPlans database error: ${err.message}`);
+    } catch (err: unknown) {
+      this.logger.error(
+        `getPlans database error: ${err instanceof Error ? err.message : String(err)}`,
+      );
       const fallbackPlans = Object.values(CANONICAL_PLANS).map((p) => ({
         id: p.id,
         name: p.name,
@@ -272,7 +276,7 @@ export class PlatformPlansService {
 
       return {
         plans: fallbackPlans,
-        distribution: {},
+        distribution: {} as Record<string, number>,
         featureCatalog: FEATURE_CATALOG,
         aiModels: [],
         metrics: {
@@ -347,7 +351,7 @@ export class PlatformPlansService {
     await this.prisma.$transaction(async (tx) => {
       if (dto.highlight === true) {
         // Reset all other plans highlight to false
-        await (tx as any).plan.updateMany({
+        await tx.plan.updateMany({
           where: { id: { not: planId } },
           data: { highlight: false },
         });
@@ -355,7 +359,7 @@ export class PlatformPlansService {
 
       // If default AI model changed, validate it
       if (dto.defaultModelId) {
-        const model = await (tx as any).aiModel.findUnique({
+        const model = await tx.aiModel.findUnique({
           where: { id: dto.defaultModelId },
         });
         if (!model || model.status !== 'ENABLED') {
@@ -371,7 +375,7 @@ export class PlatformPlansService {
         return val < 0 ? 1000000 : val;
       };
 
-      await (tx as any).plan.update({
+      await tx.plan.update({
         where: { id: planId },
         data: {
           ...(dto.name && { name: dto.name.trim() }),
@@ -432,7 +436,7 @@ export class PlatformPlansService {
 
         const allowedArray = Array.from(targetAllowed);
 
-        await (tx as any).planAiEntitlement.updateMany({
+        await tx.planAiEntitlement.updateMany({
           where: {
             planId,
             modelId: { notIn: allowedArray },
@@ -441,7 +445,7 @@ export class PlatformPlansService {
         });
 
         for (const mId of allowedArray) {
-          await (tx as any).planAiEntitlement.upsert({
+          await tx.planAiEntitlement.upsert({
             where: {
               planId_modelId_capability: {
                 planId,

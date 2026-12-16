@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { RolesGuard } from '../../auth/roles.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import type { TenantRequest } from '../../common/types/request.types';
 import { EmailAccountsService } from '../services/email-accounts.service';
 import {
   EmailAccountsController,
@@ -10,7 +11,6 @@ import {
 
 describe('EmailAccountsController', () => {
   let controller: EmailAccountsController;
-  let service: EmailAccountsService;
 
   const mockService = {
     getAccounts: jest.fn().mockResolvedValue([]),
@@ -47,7 +47,6 @@ describe('EmailAccountsController', () => {
       .compile();
 
     controller = module.get<EmailAccountsController>(EmailAccountsController);
-    service = module.get<EmailAccountsService>(EmailAccountsService);
     jest.clearAllMocks();
   });
 
@@ -74,11 +73,18 @@ describe('EmailAccountsController', () => {
   describe('Controller endpoints routing & delegation', () => {
     const mockReq = {
       tenantId: 'tenant-123',
-      user: { id: 'user-456' },
+      user: {
+        id: 'user-456',
+        sub: 'user-456',
+        app_metadata: {},
+        user_metadata: {},
+        aud: 'authenticated',
+        created_at: new Date().toISOString(),
+      },
       userRole: { name: 'SALES' },
       isSuperAdmin: false,
       isOrgOwner: false,
-    };
+    } as unknown as TenantRequest;
 
     it('getAccounts should delegate with tenantId and userId', async () => {
       const res = await controller.getAccounts(mockReq);

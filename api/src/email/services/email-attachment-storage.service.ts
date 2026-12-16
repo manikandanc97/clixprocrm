@@ -12,6 +12,7 @@ import {
   sanitizeUploadedFilename,
   validateFileMagicBytes,
 } from '../../common/utils/upload-security.util';
+import { getErrorMessage } from '../../common/types/error.types';
 import { ParsedEmailAttachment } from './mime-parser.service';
 
 export interface StoredAttachmentResult {
@@ -81,9 +82,9 @@ export class EmailAttachmentStorageService {
         }
       }
       this.bucketChecked = true;
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Notice during private email bucket check: ${err?.message || err}`,
+        `Notice during private email bucket check: ${getErrorMessage(err)}`,
       );
       this.bucketChecked = true;
     }
@@ -183,9 +184,9 @@ export class EmailAttachmentStorageService {
               `Storage upload failed for ${storageKey}: ${uploadError.message}`,
             );
           }
-        } catch (uploadErr: any) {
+        } catch (uploadErr: unknown) {
           this.logger.error(
-            `Storage upload error for ${storageKey}: ${uploadErr?.message || uploadErr}`,
+            `Storage upload error for ${storageKey}: ${getErrorMessage(uploadErr)}`,
           );
         }
       }

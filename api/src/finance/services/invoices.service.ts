@@ -54,7 +54,11 @@ export class InvoicesService {
     @Optional() private readonly authService?: AuthorizationService,
   ) {}
 
-  private toRecordContext(invoice: any): RecordAccessContext {
+  private toRecordContext(invoice: {
+    id: string;
+    tenantId: string;
+    createdById?: string | null;
+  }): RecordAccessContext {
     return {
       id: invoice.id,
       tenantId: invoice.tenantId,
@@ -66,7 +70,11 @@ export class InvoicesService {
   private async authorizeAction(
     userContext: UserAuthContext | undefined,
     permission: string,
-    invoice?: any,
+    invoice?: {
+      id: string;
+      tenantId: string;
+      createdById?: string | null;
+    },
   ): Promise<void> {
     if (!userContext) return;
     if (!this.authService) {
@@ -248,8 +256,11 @@ export class InvoicesService {
           notes: data.notes || settings?.defaultNotes || null,
           termsAndConditions:
             data.termsAndConditions || settings?.defaultTerms || null,
-          customerBillingAddress: customerBillingSnapshot,
-          orgBillingAddress: orgBillingSnapshot,
+          customerBillingAddress:
+            (customerBillingSnapshot as Prisma.InputJsonValue) ??
+            Prisma.JsonNull,
+          orgBillingAddress:
+            (orgBillingSnapshot as Prisma.InputJsonValue) ?? Prisma.JsonNull,
           createdById: userId,
           items: {
             create: calc.items.map((it, idx) => ({
@@ -353,7 +364,26 @@ export class InvoicesService {
       });
 
       // If items provided, recalculate server totals
-      let calcUpdate: any = {};
+      let calcUpdate: Partial<
+        Pick<
+          Prisma.InvoiceUncheckedUpdateInput,
+          | 'amount'
+          | 'subtotal'
+          | 'discountType'
+          | 'discountValue'
+          | 'discountAmount'
+          | 'taxableAmount'
+          | 'cgstAmount'
+          | 'sgstAmount'
+          | 'igstAmount'
+          | 'otherTaxAmount'
+          | 'roundOff'
+          | 'totalAmount'
+          | 'paidAmount'
+          | 'balanceAmount'
+          | 'items'
+        >
+      > = {};
       if (data.items && data.items.length > 0) {
         const settings = await tx.tenantInvoiceSettings.findUnique({
           where: { tenantId },
@@ -369,7 +399,8 @@ export class InvoicesService {
         const calc = calculateInvoiceTotals({
           items: data.items,
           invoiceDiscountType:
-            data.discountType || (existing.discountType as any),
+            data.discountType ||
+            (existing.discountType as 'PERCENTAGE' | 'FIXED' | undefined),
           invoiceDiscountValue: data.discountValue ?? existing.discountValue,
           isInterState,
           paidAmount: currentPaid,
@@ -443,7 +474,8 @@ export class InvoicesService {
             termsAndConditions: data.termsAndConditions,
           }),
           ...(data.customerBillingAddress !== undefined && {
-            customerBillingAddress: data.customerBillingAddress,
+            customerBillingAddress:
+              data.customerBillingAddress as Prisma.InputJsonValue,
           }),
           ...calcUpdate,
         },
@@ -624,6 +656,17 @@ export class InvoicesService {
       this.prisma.tenant.findUnique({ where: { id: tenantId } }),
     ]);
 
+    const companyObj =
+      invoice.company && typeof invoice.company === 'object'
+        ? (invoice.company as { phone?: string | null })
+        : undefined;
+    const billingAddr =
+      invoice.customerBillingAddress &&
+      typeof invoice.customerBillingAddress === 'object' &&
+      !Array.isArray(invoice.customerBillingAddress)
+        ? (invoice.customerBillingAddress as Record<string, string | undefined>)
+        : undefined;
+
     return this.pdfService.generateInvoiceHtml({
       invoiceNumber: invoice.invoiceNumber || invoice.id.slice(0, 8),
       invoiceDate: invoice.invoiceDate,
@@ -648,13 +691,13 @@ export class InvoicesService {
       customerName: invoice.customer?.name,
       customerCompany: invoice.company?.name || invoice.customer?.company,
       customerEmail: invoice.customer?.email,
-      customerPhone: (invoice.company as any)?.phone || null,
-      customerAddress: (invoice.customerBillingAddress as any)?.address,
-      customerCity: (invoice.customerBillingAddress as any)?.city,
-      customerState: (invoice.customerBillingAddress as any)?.state,
-      customerPostalCode: (invoice.customerBillingAddress as any)?.postalCode,
-      customerGstin: (invoice.customerBillingAddress as any)?.gstin,
-      customerPan: (invoice.customerBillingAddress as any)?.pan,
+      customerPhone: companyObj?.phone || null,
+      customerAddress: billingAddr?.address,
+      customerCity: billingAddr?.city,
+      customerState: billingAddr?.state,
+      customerPostalCode: billingAddr?.postalCode,
+      customerGstin: billingAddr?.gstin,
+      customerPan: billingAddr?.pan,
       items: invoice.items,
       subtotal: invoice.subtotal,
       discountAmount: invoice.discountAmount,

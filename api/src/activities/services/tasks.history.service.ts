@@ -31,11 +31,30 @@ export class TasksHistoryService {
       take: 100,
     });
 
+    const asStringField = (
+      details: unknown,
+      key: string,
+    ): string | undefined => {
+      if (
+        typeof details === 'object' &&
+        details !== null &&
+        !Array.isArray(details)
+      ) {
+        const val = (details as Record<string, unknown>)[key];
+        return typeof val === 'string' && val.length > 0 ? val : undefined;
+      }
+      return undefined;
+    };
+
     const userIds = new Set<string>();
     logs.forEach((log) => {
-      const details = (log.details as any) || {};
-      if (details.assignedToId) userIds.add(details.assignedToId);
-      if (details.previousAssigneeId) userIds.add(details.previousAssigneeId);
+      const assignedToId = asStringField(log.details, 'assignedToId');
+      const previousAssigneeId = asStringField(
+        log.details,
+        'previousAssigneeId',
+      );
+      if (assignedToId) userIds.add(assignedToId);
+      if (previousAssigneeId) userIds.add(previousAssigneeId);
     });
 
     const users = await this.prisma.user.findMany({
@@ -45,16 +64,18 @@ export class TasksHistoryService {
     const userMap = new Map(users.map((u) => [u.id, u.name]));
 
     return logs.map((log) => {
-      const details = (log.details as any) || {};
+      const assignedToId = asStringField(log.details, 'assignedToId');
+      const previousAssigneeId = asStringField(
+        log.details,
+        'previousAssigneeId',
+      );
       return {
         id: log.id,
         action: log.action,
         actor: log.user ? log.user.name : 'System',
-        assignedTo: details.assignedToId
-          ? userMap.get(details.assignedToId)
-          : null,
-        previousAssignee: details.previousAssigneeId
-          ? userMap.get(details.previousAssigneeId)
+        assignedTo: assignedToId ? (userMap.get(assignedToId) ?? null) : null,
+        previousAssignee: previousAssigneeId
+          ? (userMap.get(previousAssigneeId) ?? null)
           : null,
         createdAt: log.createdAt.toISOString(),
       };

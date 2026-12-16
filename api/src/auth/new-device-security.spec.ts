@@ -1,4 +1,6 @@
 import { ExecutionContext } from '@nestjs/common';
+import type { PrismaService } from '../prisma/prisma.service';
+import type { NotificationsService } from '../notifications/services/notifications.service';
 import {
   EmailService,
   buildAlertDeduplicationKey,
@@ -12,22 +14,74 @@ import {
   setSupabaseClient,
 } from './supabase.guard';
 
+interface MockSessionRow {
+  id: string;
+  userId?: string;
+  sessionId?: string;
+  deviceType?: string;
+  browser?: string;
+  operatingSystem?: string;
+  createdAt?: Date;
+  lastActiveAt?: Date;
+  expiresAt?: Date | null;
+  revokedAt?: Date | null;
+  [key: string]: unknown;
+}
+
+interface MockAuditLogRow {
+  id: string;
+  action?: string;
+  userId?: string;
+  details?: {
+    firstLogin?: boolean;
+    deviceType?: string;
+    browser?: string;
+    operatingSystem?: string;
+    ipAddress?: string;
+    [key: string]: unknown;
+  };
+  createdAt: Date;
+  [key: string]: unknown;
+}
+
+interface MockMembershipRow {
+  userId: string;
+  tenantId?: string;
+  status: string;
+  [key: string]: unknown;
+}
+
 describe('New Device Security Tests (Phase P0, P1, P2)', () => {
   let supabaseAuthGuard: SupabaseAuthGuard;
-  let mockPrisma: any;
-  let mockEmailService: any;
-  let mockNotificationsService: any;
-  let mockSessions: any[];
-  let mockAuditLogs: any[];
-  let mockNotifications: any[];
-  let mockMemberships: any[];
+  let mockPrisma: {
+    userSession: {
+      findUnique: jest.Mock;
+      findFirst: jest.Mock;
+      findMany: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    tenantUser: { findFirst: jest.Mock };
+    notification: { create: jest.Mock };
+    auditLog: { create: jest.Mock };
+    withTenantContext: jest.Mock;
+  };
+  let mockEmailService: {
+    shouldSendNewDeviceAlert: jest.Mock;
+    sendNewDeviceAlert: jest.Mock;
+  };
+  let mockNotificationsService: { createNotification: jest.Mock };
+  let mockSessions: MockSessionRow[];
+  let mockAuditLogs: MockAuditLogRow[];
+  let mockNotifications: Array<Record<string, unknown>>;
+  let mockMemberships: MockMembershipRow[];
 
   function createMockContext(
     token: string,
     userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0',
     ip = '127.0.0.1',
   ): ExecutionContext {
-    const request: any = {
+    const request: Record<string, unknown> = {
       headers: {
         authorization: `Bearer ${token}`,
         'user-agent': userAgent,
@@ -39,10 +93,10 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
       switchToHttp: () => ({
         getRequest: () => request,
       }),
-    } as any;
+    } as unknown as ExecutionContext;
   }
 
-  function createValidTestJwt(payloadObj: Record<string, any>): string {
+  function createValidTestJwt(payloadObj: Record<string, unknown>): string {
     const header = Buffer.from(
       JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
     ).toString('base64');
@@ -119,7 +173,13 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
 
     mockNotificationsService = {
       createNotification: jest.fn(
-        async (tenantId, userId, title, message, type) => {
+        (
+          tenantId: string,
+          userId: string,
+          title: string,
+          message: string,
+          type: string,
+        ) => {
           const notif = {
             id: `notif-${Date.now()}-${Math.random()}`,
             tenantId,
@@ -130,41 +190,54 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
             createdAt: new Date(),
           };
           mockNotifications.push(notif);
-          return notif;
+          return Promise.resolve(notif);
         },
       ),
     };
 
     mockPrisma = {
       userSession: {
-        findUnique: jest.fn(async ({ where }) => {
-          return (
-            mockSessions.find((s) => s.sessionId === where.sessionId) || null
+        findUnique: jest.fn(({ where }: { where: { sessionId?: string } }) => {
+          return Promise.resolve(
+            mockSessions.find((s) => s.sessionId === where.sessionId) || null,
           );
         }),
-        findFirst: jest.fn(async ({ where }) => {
-          return (
-            mockSessions.find((s) => {
-              if (where.userId && s.userId !== where.userId) return false;
-              if (where.deviceType && s.deviceType !== where.deviceType)
-                return false;
-              if (where.browser && s.browser !== where.browser) return false;
-              if (
-                where.operatingSystem &&
-                s.operatingSystem !== where.operatingSystem
-              )
-                return false;
-              return true;
-            }) || null
+        findFirst: jest.fn(
+          ({
+            where,
+          }: {
+            where: {
+              userId?: string;
+              deviceType?: string;
+              browser?: string;
+              operatingSystem?: string;
+            };
+          }) => {
+            return Promise.resolve(
+              mockSessions.find((s) => {
+                if (where.userId && s.userId !== where.userId) return false;
+                if (where.deviceType && s.deviceType !== where.deviceType)
+                  return false;
+                if (where.browser && s.browser !== where.browser) return false;
+                if (
+                  where.operatingSystem &&
+                  s.operatingSystem !== where.operatingSystem
+                )
+                  return false;
+                return true;
+              }) || null,
+            );
+          },
+        ),
+        findMany: jest.fn(({ where }: { where?: { userId?: string } }) => {
+          return Promise.resolve(
+            mockSessions.filter(
+              (s) => !where?.userId || s.userId === where.userId,
+            ),
           );
         }),
-        findMany: jest.fn(async ({ where }) => {
-          return mockSessions.filter(
-            (s) => !where?.userId || s.userId === where.userId,
-          );
-        }),
-        create: jest.fn(async ({ data }) => {
-          const newSession = {
+        create: jest.fn(({ data }: { data: Omit<MockSessionRow, 'id'> }) => {
+          const newSession: MockSessionRow = {
             id: `sess-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
             ...data,
             createdAt: new Date(),
@@ -173,82 +246,103 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
             revokedAt: null,
           };
           mockSessions.push(newSession);
-          return newSession;
+          return Promise.resolve(newSession);
         }),
-        update: jest.fn(async ({ where, data }) => {
-          const session = mockSessions.find(
-            (s) => s.sessionId === where.sessionId || s.id === where.id,
-          );
-          if (session) {
-            Object.assign(session, data);
-            return session;
-          }
-          throw new Error('Record not found');
-        }),
+        update: jest.fn(
+          ({
+            where,
+            data,
+          }: {
+            where: { sessionId?: string; id?: string };
+            data: Partial<MockSessionRow>;
+          }) => {
+            const session = mockSessions.find(
+              (s) => s.sessionId === where.sessionId || s.id === where.id,
+            );
+            if (session) {
+              Object.assign(session, data);
+              return Promise.resolve(session);
+            }
+            return Promise.reject(new Error('Record not found'));
+          },
+        ),
       },
       tenantUser: {
-        findFirst: jest.fn(async ({ where }) => {
-          return (
-            mockMemberships.find(
-              (m) =>
-                m.userId === where.userId &&
-                (!where.status || m.status === where.status),
-            ) || null
-          );
-        }),
+        findFirst: jest.fn(
+          ({ where }: { where: { userId?: string; status?: string } }) => {
+            return Promise.resolve(
+              mockMemberships.find(
+                (m) =>
+                  m.userId === where.userId &&
+                  (!where.status || m.status === where.status),
+              ) || null,
+            );
+          },
+        ),
       },
       notification: {
-        create: jest.fn(async ({ data }) => {
+        create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
           const notif = {
             id: `notif-${Date.now()}`,
             ...data,
             createdAt: new Date(),
           };
           mockNotifications.push(notif);
-          return notif;
+          return Promise.resolve(notif);
         }),
       },
       auditLog: {
-        create: jest.fn(async ({ data }) => {
-          const record = {
-            id: `audit-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-            ...data,
-            createdAt: new Date(),
-          };
-          mockAuditLogs.push(record);
-          return record;
-        }),
+        create: jest.fn(
+          ({ data }: { data: Omit<MockAuditLogRow, 'id' | 'createdAt'> }) => {
+            const record: MockAuditLogRow = {
+              id: `audit-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+              ...data,
+              createdAt: new Date(),
+            };
+            mockAuditLogs.push(record);
+            return Promise.resolve(record);
+          },
+        ),
       },
-      withTenantContext: jest.fn(async (_context, callback) => {
-        return callback(mockPrisma);
-      }),
+      withTenantContext: jest.fn(),
     };
+    mockPrisma.withTenantContext.mockImplementation(
+      (_context: unknown, callback: (tx: typeof mockPrisma) => unknown) =>
+        callback(mockPrisma),
+    );
 
     setSupabaseClient({
       auth: {
-        getClaims: jest.fn(async (token: string) => {
+        getClaims: jest.fn((token: string) => {
           try {
             const parts = token.split('.');
             if (parts.length >= 2) {
               const claims = JSON.parse(
                 Buffer.from(parts[1], 'base64').toString('utf-8'),
-              );
-              return { data: { claims }, error: null };
+              ) as Record<string, unknown>;
+              return Promise.resolve({ data: { claims }, error: null });
             }
-          } catch {}
-          return { data: null, error: new Error('Invalid token') };
+          } catch {
+            // Invalid token format
+          }
+          return Promise.resolve({
+            data: null,
+            error: new Error('Invalid token'),
+          });
         }),
-        getUser: jest.fn(async () => ({
-          data: null,
-          error: new Error('Not used'),
-        })),
+        getUser: jest.fn(() =>
+          Promise.resolve({
+            data: null,
+            error: new Error('Not used'),
+          }),
+        ),
       },
     });
 
     supabaseAuthGuard = new SupabaseAuthGuard(
-      mockPrisma,
-      mockEmailService,
-      mockNotificationsService,
+      mockPrisma as unknown as PrismaService,
+      mockEmailService as unknown as EmailService,
+      mockNotificationsService as unknown as NotificationsService,
     );
     invalidateTokenUserCache();
     invalidateSessionCache();
@@ -276,13 +370,13 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
         (l) => l.userId === 'usr-david-new',
       );
       expect(auditEvent).toBeDefined();
-      expect(auditEvent.action).toBe('LOGIN_SUCCESS');
-      expect(auditEvent.details.firstLogin).toBe(true);
-      expect(auditEvent.details.isNewDevice).toBe(false);
-      expect(auditEvent.details.browser).toBe('Google Chrome');
-      expect(auditEvent.details.operatingSystem).toBe('Windows');
-      expect(auditEvent.details.deviceType).toBe('desktop');
-      expect(auditEvent.ipAddress).toBe('203.0.113.50');
+      expect(auditEvent?.action).toBe('LOGIN_SUCCESS');
+      expect(auditEvent?.details?.firstLogin).toBe(true);
+      expect(auditEvent?.details?.isNewDevice).toBe(false);
+      expect(auditEvent?.details?.browser).toBe('Google Chrome');
+      expect(auditEvent?.details?.operatingSystem).toBe('Windows');
+      expect(auditEvent?.details?.deviceType).toBe('desktop');
+      expect(auditEvent?.ipAddress).toBe('203.0.113.50');
     });
 
     it('does NOT trigger security email or in-app notification on first login', async () => {
@@ -322,13 +416,13 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
       const auditEvent = mockAuditLogs.find(
         (l) =>
           l.userId === 'usr-charlie' &&
-          l.details.sessionId &&
-          l.details.isNewDevice === false,
+          l.details?.sessionId &&
+          l.details?.isNewDevice === false,
       );
       expect(auditEvent).toBeDefined();
-      expect(auditEvent.action).toBe('LOGIN_SUCCESS');
-      expect(auditEvent.details.isNewDevice).toBe(false);
-      expect(auditEvent.details.firstLogin).toBe(false);
+      expect(auditEvent?.action).toBe('LOGIN_SUCCESS');
+      expect(auditEvent?.details?.isNewDevice).toBe(false);
+      expect(auditEvent?.details?.firstLogin).toBe(false);
     });
 
     it('does NOT trigger security email or in-app notification on known device login', async () => {
@@ -374,7 +468,7 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
         (l) => l.action === 'NEW_DEVICE_LOGIN' && l.userId === 'usr-charlie',
       );
       expect(auditEvent).toBeDefined();
-      expect(auditEvent.details.isNewDevice).toBe(true);
+      expect(auditEvent?.details?.isNewDevice).toBe(true);
 
       // Verify In-App Notification
       expect(mockNotificationsService.createNotification).toHaveBeenCalledWith(
@@ -445,27 +539,27 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
 
   describe('4. Redis Distributed Alert Deduplication (Phase P2)', () => {
     let mockRedisStore: Map<string, string>;
-    let mockRedisClient: any;
+    let mockRedisClient: { set: jest.Mock };
     let emailServiceWithRedis: EmailService;
 
     beforeEach(() => {
       mockRedisStore = new Map<string, string>();
       mockRedisClient = {
         set: jest.fn(
-          async (
+          (
             key: string,
             value: string,
             options?: { nx?: boolean; ex?: number },
           ) => {
             if (options?.nx) {
               if (mockRedisStore.has(key)) {
-                return null; // Key already exists -> NX failure
+                return Promise.resolve(null); // Key already exists -> NX failure
               }
               mockRedisStore.set(key, value);
-              return 'OK'; // Key created
+              return Promise.resolve('OK'); // Key created
             }
             mockRedisStore.set(key, value);
-            return 'OK';
+            return Promise.resolve('OK');
           },
         ),
       };
@@ -696,7 +790,7 @@ describe('New Device Security Tests (Phase P0, P1, P2)', () => {
         (l) => l.userId === 'usr-bob-isolated',
       );
       expect(bobAuditEvent).toBeDefined();
-      expect(bobAuditEvent.details.firstLogin).toBe(true);
+      expect(bobAuditEvent?.details?.firstLogin).toBe(true);
       expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
     });
 

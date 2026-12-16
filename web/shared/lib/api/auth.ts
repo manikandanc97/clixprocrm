@@ -1,6 +1,7 @@
 import client, { setCachedAccessToken } from "./client";
 import { createClient } from "@/lib/supabase/client";
 import { isApprovedAuthOrigin, sanitizeRedirectPath } from "@/shared/lib/auth/redirect";
+import type { OwnCompanyWorkspaceInfo } from "@/shared/lib/auth/tenant-context";
 
 interface LoginPayload {
   email: string;
@@ -29,6 +30,7 @@ export interface AuthUser {
   isSuperAdmin?: boolean;
   isOrgOwner?: boolean;
   isOrgAdmin?: boolean;
+  ownCompanyWorkspace?: OwnCompanyWorkspaceInfo | null;
 }
 
 interface AuthResponse {
@@ -175,7 +177,7 @@ export const logoutUser = async () => {
   }
 };
 
-export const updateProfile = async (data: Record<string, ReturnType<typeof JSON.parse>>) => {
+export const updateProfile = async (data: Record<string, unknown>) => {
   const response = await client.patch<AuthResponse>("/auth/me", data);
   return response.data;
 };

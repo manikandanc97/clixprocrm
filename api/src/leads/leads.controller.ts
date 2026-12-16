@@ -13,6 +13,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { CreateMeetingDto } from '../activities/dto/create-meeting.dto';
 import { MeetingsService } from '../activities/services/meetings.service';
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
@@ -35,6 +36,29 @@ import { LeadsService } from './services/leads.service';
 
 import { RequirePlanLimit } from '../common/plans/plan-feature.decorator';
 import { PlanLimitGuard } from '../common/plans/plan-feature.guard';
+import { getErrorMessage } from '../common/types/error.types';
+import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../common/types/request.types';
+
+interface LeadAttachmentBody {
+  fileData?: string;
+  fileName?: string;
+  fileType?: string;
+  fileUrl?: string;
+  fileSize?: number;
+  url?: string;
+}
+
+type LeadRequestWithExtras = TenantRequest & {
+  res?: { setHeader?: (name: string, value: string) => void };
+  isMultipart?: () => boolean;
+  file?: () => Promise<
+    | { toBuffer: () => Promise<Buffer>; filename?: string; mimetype?: string }
+    | undefined
+  >;
+};
 
 @Controller('crm/leads')
 @UseGuards(SupabaseAuthGuard, TenantGuard, RolesGuard)
@@ -48,9 +72,10 @@ export class LeadsController {
 
   @Get()
   async getLeads(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Query() query: PaginationQueryDto & { stage?: string; status?: string },
   ) {
+    assertTenantRequest(req);
     const data = await this.leadsService.getLeads(req.tenantId, query);
     return { success: true, data };
   }
@@ -59,10 +84,11 @@ export class LeadsController {
   @Roles('ADMIN', 'MANAGER', 'SALES')
   @UseGuards(PlanLimitGuard)
   @RequirePlanLimit('maxLeads')
-  async createLead(@Req() req: any, @Body() body: CreateLeadDto) {
+  async createLead(@Req() req: TenantRequest, @Body() body: CreateLeadDto) {
+    assertTenantRequest(req);
     const data = await this.leadsService.createLead(
       req.tenantId,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       body,
     );
     return { success: true, data };
@@ -70,7 +96,11 @@ export class LeadsController {
 
   @Post('bulk')
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async bulkDeleteLeads(@Req() req: any, @Body() body: any) {
+  async bulkDeleteLeads(
+    @Req() req: LeadRequestWithExtras,
+    @Body() body: { ids?: string[] },
+  ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `bulk_delete_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.BULK_DELETE);
@@ -78,7 +108,7 @@ export class LeadsController {
       const retryAfterSeconds = Math.ceil(
         (rateLimit.resetTime - Date.now()) / 1000,
       );
-      req.res?.setHeader('Retry-After', retryAfterSeconds.toString());
+      req.res?.setHeader?.('Retry-After', retryAfterSeconds.toString());
       throw new HttpException(
         {
           success: false,
@@ -92,7 +122,7 @@ export class LeadsController {
     }
     await incrementRateLimit(identifier, RATE_LIMITS.BULK_DELETE);
 
-    if (!body.ids || !Array.isArray(body.ids)) {
+    if (!body?.ids || !Array.isArray(body.ids)) {
       throw new HttpException(
         { success: false, message: 'Invalid request. Expected array of ids.' },
         HttpStatus.BAD_REQUEST,
@@ -101,14 +131,15 @@ export class LeadsController {
 
     await this.leadsService.bulkDeleteLeads(
       req.tenantId,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       body.ids,
     );
     return { success: true, data: { count: body.ids.length } };
   }
 
   @Get(':id')
-  async getLeadById(@Req() req: any, @Param('id') id: string) {
+  async getLeadById(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const data = await this.leadsService.getLeadById(req.tenantId, id);
     return { success: true, data };
   }
@@ -116,13 +147,14 @@ export class LeadsController {
   @Put(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async updateLead(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body() body: UpdateLeadDto,
   ) {
+    assertTenantRequest(req);
     const data = await this.leadsService.updateLead(
       req.tenantId,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       id,
       body,
     );
@@ -131,7 +163,8 @@ export class LeadsController {
 
   @Delete(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async deleteLead(@Req() req: any, @Param('id') id: string) {
+  async deleteLead(@Req() req: LeadRequestWithExtras, @Param('id') id: string) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `delete_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.DELETE);
@@ -139,7 +172,7 @@ export class LeadsController {
       const retryAfterSeconds = Math.ceil(
         (rateLimit.resetTime - Date.now()) / 1000,
       );
-      req.res?.setHeader('Retry-After', retryAfterSeconds.toString());
+      req.res?.setHeader?.('Retry-After', retryAfterSeconds.toString());
       throw new HttpException(
         {
           success: false,
@@ -153,12 +186,17 @@ export class LeadsController {
     }
     await incrementRateLimit(identifier, RATE_LIMITS.DELETE);
 
-    await this.leadsService.deleteLead(req.tenantId, req.user.sub, id);
+    await this.leadsService.deleteLead(
+      req.tenantId,
+      req.user.sub || req.user.id || '',
+      id,
+    );
     return { success: true, data: { id } };
   }
 
   @Get(':id/attachments')
-  async getLeadAttachments(@Req() req: any, @Param('id') id: string) {
+  async getLeadAttachments(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const data = await this.leadsService.getLeadAttachments(req.tenantId, id);
     return { success: true, data };
   }
@@ -166,10 +204,11 @@ export class LeadsController {
   @Post(':id/attachments')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async createLeadAttachment(
-    @Req() req: any,
+    @Req() req: LeadRequestWithExtras,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: LeadAttachmentBody,
   ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `upload_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.FILE_UPLOAD);
@@ -177,7 +216,7 @@ export class LeadsController {
       const retryAfterSeconds = Math.ceil(
         (rateLimit.resetTime - Date.now()) / 1000,
       );
-      req.res?.setHeader('Retry-After', retryAfterSeconds.toString());
+      req.res?.setHeader?.('Retry-After', retryAfterSeconds.toString());
       throw new HttpException(
         {
           success: false,
@@ -191,6 +230,8 @@ export class LeadsController {
     }
     await incrementRateLimit(identifier, RATE_LIMITS.FILE_UPLOAD);
 
+    const userId = req.user.sub || req.user.id || '';
+
     // 1. If base64 file data is passed in JSON payload
     if (body?.fileData) {
       const base64Data = body.fileData.includes(';base64,')
@@ -203,7 +244,7 @@ export class LeadsController {
       const data = await this.leadsService.uploadAndCreateLeadAttachment(
         req.tenantId,
         id,
-        req.user.sub,
+        userId,
         fileBuffer,
         filename,
         fileType,
@@ -214,7 +255,7 @@ export class LeadsController {
     // 2. If multipart/form-data upload
     if (typeof req.isMultipart === 'function' && req.isMultipart()) {
       try {
-        const file = await req.file();
+        const file = await req.file?.();
         if (file) {
           const fileBuffer = await file.toBuffer();
           const filename = file.filename || 'attachment';
@@ -223,20 +264,20 @@ export class LeadsController {
           const data = await this.leadsService.uploadAndCreateLeadAttachment(
             req.tenantId,
             id,
-            req.user.sub,
+            userId,
             fileBuffer,
             filename,
             fileType,
           );
           return { success: true, data };
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         throw new HttpException(
           {
             success: false,
             error: {
               code: 'BAD_REQUEST',
-              message: `Failed to process multipart upload: ${err?.message || err}`,
+              message: `Failed to process multipart upload: ${getErrorMessage(err)}`,
             },
           },
           HttpStatus.BAD_REQUEST,
@@ -248,8 +289,13 @@ export class LeadsController {
     const data = await this.leadsService.createLeadAttachment(
       req.tenantId,
       id,
-      req.user.sub,
-      body,
+      userId,
+      {
+        fileName: body?.fileName || 'attachment',
+        fileUrl: body?.fileUrl || body?.url || '',
+        fileSize: body?.fileSize ?? 0,
+        fileType: body?.fileType || 'application/octet-stream',
+      },
     );
     return { success: true, data };
   }
@@ -257,10 +303,11 @@ export class LeadsController {
   @Delete(':id/attachments/:attachmentId')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async deleteLeadAttachment(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Param('attachmentId') attachmentId: string,
   ) {
+    assertTenantRequest(req);
     const data = await this.leadsService.deleteLeadAttachment(
       req.tenantId,
       id,
@@ -270,7 +317,8 @@ export class LeadsController {
   }
 
   @Get(':id/notes')
-  async getLeadNotes(@Req() req: any, @Param('id') id: string) {
+  async getLeadNotes(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const data = await this.leadsService.getLeadNotes(req.tenantId, id);
     return { success: true, data };
   }
@@ -278,21 +326,23 @@ export class LeadsController {
   @Post(':id/notes')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async createLeadNote(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: { content: string },
   ) {
+    assertTenantRequest(req);
     const data = await this.leadsService.createLeadNote(
       req.tenantId,
       id,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       body,
     );
     return { success: true, data };
   }
 
   @Get(':id/timeline')
-  async getLeadTimeline(@Req() req: any, @Param('id') id: string) {
+  async getLeadTimeline(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const data = await this.leadsService.getLeadTimeline(req.tenantId, id);
     return { success: true, data };
   }
@@ -300,40 +350,46 @@ export class LeadsController {
   @Post(':id/timeline')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async createTimelineEvent(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: { action: string; description: string },
   ) {
+    assertTenantRequest(req);
     const data = await this.leadsService.createTimelineEvent(
       req.tenantId,
       id,
       body.action,
       body.description,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
     );
     return { success: true, data };
   }
 
   @Get(':id/meetings')
-  async getLeadMeetings(@Req() req: any, @Param('id') id: string) {
-    const data = await this.meetingsService.getLeadMeetings(req.tenantId, id);
+  async getLeadMeetings(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
+    const data: unknown = await this.meetingsService.getLeadMeetings(
+      req.tenantId,
+      id,
+    );
     return { success: true, data };
   }
 
   @Post(':id/meetings')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async createLeadMeeting(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: CreateMeetingDto,
   ) {
-    const meetingData = {
+    assertTenantRequest(req);
+    const meetingData: CreateMeetingDto = {
       ...body,
       leadId: id,
     };
-    const data = await this.meetingsService.createMeeting(
+    const data: unknown = await this.meetingsService.createMeeting(
       req.tenantId,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       meetingData,
     );
     return { success: true, data };
@@ -342,13 +398,14 @@ export class LeadsController {
   @Post(':id/convert')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async convertLead(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body() body: ConvertLeadDto,
   ) {
+    assertTenantRequest(req);
     const data = await this.leadsService.convertLead(
       req.tenantId,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       id,
       body,
     );
@@ -357,7 +414,11 @@ export class LeadsController {
 
   @Post('import')
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async importLeads(@Req() req: any, @Body() body: BulkImportDto) {
+  async importLeads(
+    @Req() req: LeadRequestWithExtras,
+    @Body() body: BulkImportDto,
+  ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `import_${ip}`;
 
@@ -366,7 +427,7 @@ export class LeadsController {
       const retryAfterSeconds = Math.ceil(
         (rateLimit.resetTime - Date.now()) / 1000,
       );
-      req.res.setHeader('Retry-After', retryAfterSeconds.toString());
+      req.res?.setHeader?.('Retry-After', retryAfterSeconds.toString());
       throw new HttpException(
         {
           success: false,
@@ -387,10 +448,12 @@ export class LeadsController {
       );
     }
 
+    const userId = req.user.sub || req.user.id || '';
+
     if (this.importQueueProducer?.isQueueAvailable()) {
       const enqueueResult = await this.importQueueProducer.enqueueLeadsImport({
         tenantId: req.tenantId,
-        userId: req.user.sub,
+        userId,
         leads: body.leads,
         duplicateStrategy: body.duplicateStrategy,
       });
@@ -411,7 +474,7 @@ export class LeadsController {
     // Direct execution fallback if queue is unavailable
     const data = await this.leadsImportService.bulkImportLeads(
       req.tenantId,
-      req.user.sub,
+      userId,
       body.leads,
       body.duplicateStrategy,
     );

@@ -1,5 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { EmailService, escapeHtml } from '../../common/services/email.service';
+import { EmailService } from '../../common/services/email.service';
+import { getErrorMessage, getErrorStack } from '../../common/types/error.types';
 import {
   formatCurrency,
   toNumber,
@@ -49,9 +50,9 @@ export class InvoiceEmailService {
             messageId: queueResult.jobId,
           };
         }
-      } catch (queueErr: any) {
+      } catch (queueErr: unknown) {
         this.logger.warn(
-          `Queue dispatch failed for invoice ${invoiceId}, falling back to direct send: ${queueErr?.message || queueErr}`,
+          `Queue dispatch failed for invoice ${invoiceId}, falling back to direct send: ${getErrorMessage(queueErr)}`,
         );
       }
     }
@@ -96,70 +97,12 @@ export class InvoiceEmailService {
         };
       }
 
-      const companyName = invoice.tenant.name || 'Our Company';
       const currency = invoice.currency || 'INR';
       const invNumber = invoice.invoiceNumber || invoice.id.slice(0, 8);
       const totalFormatted = formatCurrency(
         toNumber(invoice.totalAmount || invoice.amount),
         currency,
       );
-      const dueFormatted = invoice.dueDate
-        ? new Date(invoice.dueDate).toLocaleDateString('en-IN', {
-            day: '2-digit',
-            month: 'short',
-            year: 'numeric',
-          })
-        : 'Due upon receipt';
-
-      const subject =
-        options?.subject || `Invoice ${invNumber} from ${companyName}`;
-      const customMsg = options?.message
-        ? `<p style="font-size: 14px; line-height: 1.6; color: #334155; margin-bottom: 20px;">${escapeHtml(options.message)}</p>`
-        : '';
-
-      const htmlContent = `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
-          <div style="background-color: #0f172a; padding: 24px; text-align: center;">
-            <h2 style="color: #ffffff; margin: 0; font-size: 20px; font-weight: 700;">${escapeHtml(companyName)}</h2>
-            <p style="color: #94a3b8; font-size: 12px; margin: 4px 0 0 0;">TAX INVOICE</p>
-          </div>
-          <div style="padding: 24px;">
-            <p style="font-size: 14px; line-height: 1.6; color: #475569;">
-              Dear ${escapeHtml(invoice.customer?.name || 'Customer')},
-            </p>
-            ${customMsg}
-            <p style="font-size: 14px; line-height: 1.6; color: #475569;">
-              Please find the invoice summary below:
-            </p>
-
-            <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 16px; margin: 20px 0;">
-              <table style="width: 100%; font-size: 13px; text-align: left; border-collapse: collapse;">
-                <tbody>
-                  <tr>
-                    <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Invoice Number:</td>
-                    <td style="padding: 6px 0; color: #0f172a; font-weight: 700; text-align: right;">${escapeHtml(invNumber)}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Due Date:</td>
-                    <td style="padding: 6px 0; color: #0f172a; text-align: right;">${dueFormatted}</td>
-                  </tr>
-                  <tr style="border-top: 1px solid #e2e8f0;">
-                    <td style="padding: 8px 0 0 0; color: #0f172a; font-weight: 700; font-size: 15px;">Total Due:</td>
-                    <td style="padding: 8px 0 0 0; color: #4f46e5; font-weight: 800; font-size: 16px; text-align: right;">${totalFormatted}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <p style="font-size: 13px; line-height: 1.6; color: #64748b;">
-              If you have any questions concerning this invoice, please do not hesitate to contact us.
-            </p>
-          </div>
-          <div style="background-color: #f8fafc; padding: 16px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 12px; color: #94a3b8;">
-            Thank you for your business!
-          </div>
-        </div>
-      `;
 
       try {
         // Record timeline event
@@ -193,14 +136,15 @@ export class InvoiceEmailService {
           message: `Invoice successfully sent to ${toEmail}`,
           messageId: `msg_${Date.now()}`,
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const message = getErrorMessage(err);
         this.logger.error(
-          `Error sending invoice email: ${err.message}`,
-          err.stack,
+          `Error sending invoice email: ${message}`,
+          getErrorStack(err),
         );
         return {
           success: false,
-          message: `Failed to send email: ${err.message}`,
+          message: `Failed to send email: ${message}`,
         };
       }
     });
@@ -231,9 +175,9 @@ export class InvoiceEmailService {
             message: `Payment receipt email queued for processing`,
           };
         }
-      } catch (queueErr: any) {
+      } catch (queueErr: unknown) {
         this.logger.warn(
-          `Queue dispatch failed for payment receipt ${paymentId}, falling back to direct send: ${queueErr?.message || queueErr}`,
+          `Queue dispatch failed for payment receipt ${paymentId}, falling back to direct send: ${getErrorMessage(queueErr)}`,
         );
       }
     }
@@ -268,14 +212,11 @@ export class InvoiceEmailService {
         return { success: false, message: 'No customer email address on file' };
       }
 
-      const companyName = payment.invoice.tenant.name || 'Our Company';
       const currency = payment.currency || 'INR';
       const amountFormatted = formatCurrency(
         toNumber(payment.amount),
         currency,
       );
-      const invNumber =
-        payment.invoice.invoiceNumber || payment.invoice.id.slice(0, 8);
 
       await tx.timelineEvent.create({
         data: {

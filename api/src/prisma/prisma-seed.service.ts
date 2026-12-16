@@ -1,4 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { AiModel, Prisma } from '@prisma/client';
+import { getErrorMessage } from '../common/types/error.types';
 import { PrismaService } from './prisma.service';
 
 @Injectable()
@@ -8,11 +10,17 @@ export class PrismaSeedService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit() {
-    // Run canonical sync in background after ensuring DB connection is ready
-    this.runCanonicalSeed().catch((err) => {
-      this.logger.error(
-        `Error during canonical data initialization: ${err?.message || err}`,
+    if (process.env.ENABLE_STARTUP_SEED !== 'true') {
+      this.logger.log(
+        '[SEED] Startup canonical seed skipped (set ENABLE_STARTUP_SEED=true or run `npm run seed:canonical` for explicit initialization).',
       );
+      return;
+    }
+
+    // Run canonical sync in background only when explicitly enabled
+    this.runCanonicalSeed().catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Error during canonical data initialization: ${msg}`);
     });
   }
 
@@ -28,9 +36,9 @@ export class PrismaSeedService implements OnModuleInit {
       this.logger.log(
         'Canonical Plans, AI Models, and Entitlements synchronized successfully.',
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Canonical seed encountered non-fatal error: ${err?.message || err}`,
+        `Canonical seed encountered non-fatal error: ${getErrorMessage(err)}`,
       );
     }
   }
@@ -38,7 +46,7 @@ export class PrismaSeedService implements OnModuleInit {
   async seedCanonicalPlans() {
     // Only seed initial default plans if the database has 0 plans.
     // If plans already exist, preserve Super Admin deletions, edits, and customizations.
-    const planCount = await (this.prisma as any).plan.count();
+    const planCount = await this.prisma.plan.count();
     if (planCount > 0) {
       return;
     }
@@ -157,7 +165,7 @@ export class PrismaSeedService implements OnModuleInit {
     ];
 
     for (const plan of plans) {
-      await (this.prisma as any).plan.upsert({
+      await this.prisma.plan.upsert({
         where: { id: plan.id },
         update: {},
         create: plan,
@@ -362,16 +370,16 @@ export class PrismaSeedService implements OnModuleInit {
     ];
 
     for (const m of models) {
-      const existing = await (this.prisma as any).aiModel.findUnique({
+      const existing = await this.prisma.aiModel.findUnique({
         where: { modelKey: m.modelKey },
       });
 
       if (!existing) {
-        await (this.prisma as any).aiModel.create({
+        await this.prisma.aiModel.create({
           data: m,
         });
       } else {
-        await (this.prisma as any).aiModel.update({
+        await this.prisma.aiModel.update({
           where: { modelKey: m.modelKey },
           data: {
             displayName: m.displayName,
@@ -390,9 +398,9 @@ export class PrismaSeedService implements OnModuleInit {
   }
 
   async seedCanonicalEntitlements() {
-    const modelRecords = await (this.prisma as any).aiModel.findMany();
-    const modelMap = new Map<string, any>(
-      modelRecords.map((m: any) => [m.modelKey, m]),
+    const modelRecords = await this.prisma.aiModel.findMany();
+    const modelMap = new Map<string, AiModel>(
+      modelRecords.map((m) => [m.modelKey, m]),
     );
 
     // Canonical Entitlement definitions
@@ -521,20 +529,16 @@ export class PrismaSeedService implements OnModuleInit {
 
     try {
       // Fetch all existing entitlements in 1 query
-      const existingList = await (
-        this.prisma as any
-      ).planAiEntitlement.findMany();
-      const existingKeys = new Set(
-        existingList.map(
-          (e: any) => `${e.planId}_${e.modelId}_${e.capability}`,
-        ),
+      const existingList = await this.prisma.planAiEntitlement.findMany();
+      const existingKeys = new Set<string>(
+        existingList.map((e) => `${e.planId}_${e.modelId}_${e.capability}`),
       );
 
-      const toCreate: any[] = [];
+      const toCreate: Prisma.PlanAiEntitlementCreateManyInput[] = [];
       const defaultModelUpdates: { planId: string; modelId: string }[] = [];
 
       for (const [planId, config] of Object.entries(planEntitlements)) {
-        const plan = await (this.prisma as any).plan.findUnique({
+        const plan = await this.prisma.plan.findUnique({
           where: { id: planId },
           select: { id: true, defaultModelId: true },
         });
@@ -573,25 +577,25 @@ export class PrismaSeedService implements OnModuleInit {
       }
 
       if (toCreate.length > 0) {
-        await (this.prisma as any).planAiEntitlement.createMany({
+        await this.prisma.planAiEntitlement.createMany({
           data: toCreate,
           skipDuplicates: true,
         });
       }
 
       for (const update of defaultModelUpdates) {
-        await (this.prisma as any).plan.update({
+        await this.prisma.plan.update({
           where: { id: update.planId },
           data: { defaultModelId: update.modelId },
         });
       }
-    } catch (err: any) {
-      this.logger.warn(`AI Entitlements seed skipped: ${err?.message || err}`);
+    } catch (err: unknown) {
+      this.logger.warn(`AI Entitlements seed skipped: ${getErrorMessage(err)}`);
     }
   }
 
   async seedPlatformConfig() {
-    await (this.prisma as any).platformConfig.upsert({
+    await this.prisma.platformConfig.upsert({
       where: { id: 'global' },
       update: {},
       create: {

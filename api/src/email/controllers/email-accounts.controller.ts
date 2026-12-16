@@ -13,12 +13,19 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import {
+  assertTenantRequest,
+  type RequestWithContext,
+  type TenantRequest,
+} from '../../common/types/request.types';
 import { CreateEmailAccountDto } from '../dto/create-email-account.dto';
 import { UpdateEmailAccountDto } from '../dto/update-email-account.dto';
 import { VerifyEmailAccountDto } from '../dto/verify-email-account.dto';
 import { EmailAccountsService } from '../services/email-accounts.service';
 
-export function isUserTenantAdmin(req: any): boolean {
+export function isUserTenantAdmin(
+  req: Pick<RequestWithContext, 'isSuperAdmin' | 'isOrgOwner' | 'userRole'>,
+): boolean {
   if (req.isSuperAdmin || req.isOrgOwner) return true;
   const roleName = (req.userRole?.name || '')
     .toUpperCase()
@@ -36,8 +43,9 @@ export class EmailAccountsController {
 
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async getAccounts(@Req() req: any) {
-    const userId = req.user.id || req.user.sub;
+  async getAccounts(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const isTenantAdmin = isUserTenantAdmin(req);
     const data = await this.emailAccountsService.getAccounts(
       req.tenantId,
@@ -49,8 +57,12 @@ export class EmailAccountsController {
 
   @Post()
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async createAccount(@Req() req: any, @Body() body: CreateEmailAccountDto) {
-    const userId = req.user.id || req.user.sub;
+  async createAccount(
+    @Req() req: TenantRequest,
+    @Body() body: CreateEmailAccountDto,
+  ) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const isTenantAdmin = isUserTenantAdmin(req);
     const data = await this.emailAccountsService.createAccount(
       req.tenantId,
@@ -70,8 +82,9 @@ export class EmailAccountsController {
 
   @Get(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async getAccountById(@Req() req: any, @Param('id') id: string) {
-    const userId = req.user.id || req.user.sub;
+  async getAccountById(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const isTenantAdmin = isUserTenantAdmin(req);
     const data = await this.emailAccountsService.getAccountById(
       req.tenantId,
@@ -85,11 +98,12 @@ export class EmailAccountsController {
   @Patch(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async updateAccount(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body() body: UpdateEmailAccountDto,
   ) {
-    const userId = req.user.id || req.user.sub;
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const isTenantAdmin = isUserTenantAdmin(req);
     const data = await this.emailAccountsService.updateAccount(
       req.tenantId,
@@ -103,8 +117,9 @@ export class EmailAccountsController {
 
   @Delete(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async deleteAccount(@Req() req: any, @Param('id') id: string) {
-    const userId = req.user.id || req.user.sub;
+  async deleteAccount(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const isTenantAdmin = isUserTenantAdmin(req);
     const data = await this.emailAccountsService.deleteAccount(
       req.tenantId,
@@ -117,8 +132,9 @@ export class EmailAccountsController {
 
   @Post(':id/verify')
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async verifyAccount(@Req() req: any, @Param('id') id: string) {
-    const userId = req.user.id || req.user.sub;
+  async verifyAccount(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const isTenantAdmin = isUserTenantAdmin(req);
     const data = await this.emailAccountsService.verifyAccount(
       req.tenantId,

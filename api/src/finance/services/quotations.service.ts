@@ -39,7 +39,13 @@ export class QuotationsService {
     }
   }
 
-  private toRecordContext(quotation: any): RecordAccessContext {
+  private toRecordContext(quotation: {
+    id: string;
+    tenantId: string;
+    assignedToId?: string | null;
+    teamId?: string | null;
+    branchId?: string | null;
+  }): RecordAccessContext {
     return {
       id: quotation.id,
       tenantId: quotation.tenantId,
@@ -53,7 +59,13 @@ export class QuotationsService {
   private async authorizeAction(
     userContext: UserAuthContext | undefined,
     permission: string,
-    quotation?: any,
+    quotation?: {
+      id: string;
+      tenantId: string;
+      assignedToId?: string | null;
+      teamId?: string | null;
+      branchId?: string | null;
+    },
   ): Promise<void> {
     if (!userContext) return;
     this.requireAuthService(userContext);
@@ -197,23 +209,27 @@ export class QuotationsService {
       async (tx) => {
         await this.validateRelatedRecords(tx, tenantId, data, userContext);
 
+        const extData = data as CreateQuotationDto & {
+          assignedToId?: string;
+          branchId?: string;
+          customerId?: string;
+          dealId?: string;
+          teamId?: string;
+        };
         const quoteNumber =
           data.quoteNumber || (await this.generateQuoteNumber(tenantId, tx));
         const assignedToId =
-          (data as any).assignedToId ?? userContext?.userId ?? undefined;
-        const branchId =
-          (data as any).branchId ?? userContext?.branchId ?? undefined;
+          extData.assignedToId ?? userContext?.userId ?? undefined;
+        const branchId = extData.branchId ?? userContext?.branchId ?? undefined;
 
         const quotation = await tx.quotation.create({
           data: {
             tenantId,
             leadId: data.leadId,
-            ...((data as any).customerId
-              ? { customerId: (data as any).customerId }
-              : {}),
-            ...((data as any).dealId ? { dealId: (data as any).dealId } : {}),
+            ...(extData.customerId ? { customerId: extData.customerId } : {}),
+            ...(extData.dealId ? { dealId: extData.dealId } : {}),
             ...(assignedToId ? { assignedToId } : {}),
-            ...((data as any).teamId ? { teamId: (data as any).teamId } : {}),
+            ...(extData.teamId ? { teamId: extData.teamId } : {}),
             ...(branchId ? { branchId } : {}),
             quoteNumber,
             client: this.enc.encrypt(data.client)!, // Encrypt client name
@@ -259,6 +275,14 @@ export class QuotationsService {
         );
         await this.validateRelatedRecords(tx, tenantId, data, userContext);
 
+        const extData = data as Partial<CreateQuotationDto> & {
+          customerId?: string;
+          dealId?: string;
+          assignedToId?: string;
+          teamId?: string | null;
+          branchId?: string | null;
+        };
+
         return tx.quotation.update({
           where: { id },
           data: {
@@ -266,20 +290,20 @@ export class QuotationsService {
               client: this.enc.encrypt(data.client) ?? data.client,
             }),
             ...(data.leadId && { lead: { connect: { id: data.leadId } } }),
-            ...((data as any).customerId && {
-              customer: { connect: { id: (data as any).customerId } },
+            ...(extData.customerId && {
+              customer: { connect: { id: extData.customerId } },
             }),
-            ...((data as any).dealId && {
-              deal: { connect: { id: (data as any).dealId } },
+            ...(extData.dealId && {
+              deal: { connect: { id: extData.dealId } },
             }),
-            ...((data as any).assignedToId && {
-              assignedTo: { connect: { id: (data as any).assignedToId } },
+            ...(extData.assignedToId && {
+              assignedTo: { connect: { id: extData.assignedToId } },
             }),
-            ...((data as any).teamId !== undefined && {
-              teamId: (data as any).teamId,
+            ...(extData.teamId !== undefined && {
+              teamId: extData.teamId,
             }),
-            ...((data as any).branchId !== undefined && {
-              branchId: (data as any).branchId,
+            ...(extData.branchId !== undefined && {
+              branchId: extData.branchId,
             }),
             ...(data.amount !== undefined && { amount: data.amount }),
             ...(data.status && { status: data.status }),

@@ -2,19 +2,19 @@ import { ForbiddenException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthorizationCacheService } from './authorization-cache.service';
-import { RecordAccessContext, UserAuthContext } from './authorization-types';
+import {
+  DataScope,
+  RecordAccessContext,
+  UserAuthContext,
+} from './authorization-types';
 import { AuthorizationService } from './authorization.service';
 
 describe('Authorization Engine & Multi-Tenant Access Control (Enterprise Hierarchy)', () => {
   let authService: AuthorizationService;
   let cacheService: AuthorizationCacheService;
-  let prismaService: any;
 
-  const mockPrismaService: any = {
-    withTenantContext: jest.fn(
-      async ({ tenantId }: any, fn: (tx: any) => any) => fn(mockPrismaService),
-    ),
-
+  const mockPrismaService = {
+    withTenantContext: jest.fn(),
     createSealedAuditLog: jest.fn().mockResolvedValue({ id: 'audit-log-uuid' }),
     tenantUser: {
       findFirst: jest.fn(),
@@ -36,6 +36,10 @@ describe('Authorization Engine & Multi-Tenant Access Control (Enterprise Hierarc
       findFirst: jest.fn(),
     },
   };
+  mockPrismaService.withTenantContext.mockImplementation(
+    (_opts: unknown, fn: (tx: typeof mockPrismaService) => unknown) =>
+      fn(mockPrismaService),
+  );
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -52,7 +56,6 @@ describe('Authorization Engine & Multi-Tenant Access Control (Enterprise Hierarc
     cacheService = module.get<AuthorizationCacheService>(
       AuthorizationCacheService,
     );
-    prismaService = module.get<PrismaService>(PrismaService);
   });
 
   describe('1. Cross-Tenant Isolation Boundary', () => {
@@ -419,7 +422,7 @@ describe('Authorization Engine & Multi-Tenant Access Control (Enterprise Hierarc
 
   describe('4. Authorization Cache Invalidation', () => {
     it('invalidates cache immediately on user and tenant changes', () => {
-      const permMap = new Map();
+      const permMap = new Map<string, DataScope>();
       permMap.set('crm:leads:view', 'ORGANIZATION');
 
       cacheService.setPermissions('tenant-a', 'usr-1', permMap, false, false);

@@ -37,14 +37,14 @@ export function parsePaginationParams(
   const parsedPage =
     typeof query.page === 'number'
       ? query.page
-      : parseInt(String(query.page || ''), 10);
+      : parseInt(typeof query.page === 'string' ? query.page : '', 10);
   const page =
     !isNaN(parsedPage) && parsedPage > 0 ? Math.floor(parsedPage) : 1;
 
   const parsedLimit =
     typeof query.limit === 'number'
       ? query.limit
-      : parseInt(String(query.limit || ''), 10);
+      : parseInt(typeof query.limit === 'string' ? query.limit : '', 10);
   const rawLimit =
     !isNaN(parsedLimit) && parsedLimit > 0
       ? Math.floor(parsedLimit)

@@ -3,12 +3,16 @@
  * Role CRUD operations with privilege escalation protection.
  * Stats aggregation is in role-stats.service.ts.
  */
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { AuthorizationCacheService } from '../../auth/authorization/authorization-cache.service';
 import { invalidateTenantAuthCacheAsync } from '../../auth/tenant.guard';
 import { PrismaService } from '../../prisma/prisma.service';
-
-import { Optional } from '@nestjs/common';
-import { AuthorizationCacheService } from '../../auth/authorization/authorization-cache.service';
 
 @Injectable()
 export class RolesService {
@@ -68,7 +72,7 @@ export class RolesService {
    * Ensures the acting user only grants permissions that they themselves possess.
    */
   private async validatePermissionAuthority(
-    tx: any,
+    tx: Prisma.TransactionClient,
     tenantId: string,
     actorUserId: string,
     actorRoleName: string,
@@ -102,8 +106,8 @@ export class RolesService {
 
     const actorAllowedModules = new Set(
       actorTenantUser.role.permissions
-        .filter((p: any) => p.hasAccess)
-        .map((p: any) => p.module.toLowerCase()),
+        .filter((p) => p.hasAccess)
+        .map((p) => p.module.toLowerCase()),
     );
 
     const unauthorizedPerms = requestedPermissions.filter(

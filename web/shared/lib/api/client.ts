@@ -1,5 +1,11 @@
 import axios, { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { createClient } from "@/lib/supabase/client";
+import {
+  getActiveTenantId,
+  registerTenantContextListener,
+  TENANT_ACCESS_ERROR_EVENT,
+  TENANT_CONTEXT_CHANGED_EVENT,
+} from "@/shared/lib/auth/tenant-context";
 
 export function getApiBaseUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL) {
@@ -39,16 +45,42 @@ let isAuthListenerInitialized = false;
 let authSessionEpoch = 0;
 
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
+const activeRequestControllers = new Set<AbortController>();
 
-function extractJwtSubjectHint(token: string | null): string | null {
+export function invalidateTenantInFlightRequests(): void {
+  authSessionEpoch += 1;
+  inFlightGetRequests.clear();
+  for (const controller of activeRequestControllers) {
+    try {
+      controller.abort();
+    } catch {
+      // Ignore abort errors
+    }
+  }
+  activeRequestControllers.clear();
+}
+
+registerTenantContextListener(() => {
+  invalidateTenantInFlightRequests();
+});
+
+function extractJwtSessionHint(token: string | null): string | null {
   if (!token) return null;
   try {
     const parts = token.split(".");
     if (parts.length < 2) return null;
     const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-    const payload = JSON.parse(atob(padded)) as { sub?: unknown };
-    return typeof payload.sub === "string" && payload.sub ? payload.sub : null;
+    const payload = JSON.parse(atob(padded)) as {
+      sub?: unknown;
+      session_id?: unknown;
+      aal?: unknown;
+    };
+    if (typeof payload.sub !== "string" || !payload.sub) return null;
+    const sessionId =
+      typeof payload.session_id === "string" ? payload.session_id : "";
+    const aal = typeof payload.aal === "string" ? payload.aal : "";
+    return `${payload.sub}|${sessionId}|${aal}`;
   } catch {
     return null;
   }
@@ -59,27 +91,26 @@ export function setCachedAccessToken(token: string | null): void {
     clearCachedAccessToken();
     return;
   }
-  const nextIdentity = extractJwtSubjectHint(token);
-  const identityChanged =
-    cachedSessionIdentity !== null &&
-    nextIdentity !== null &&
-    cachedSessionIdentity !== nextIdentity;
+  const nextIdentity = extractJwtSessionHint(token);
+  const sessionBoundaryChanged =
+    (cachedSessionIdentity !== null &&
+      nextIdentity !== null &&
+      cachedSessionIdentity !== nextIdentity) ||
+    (cachedAccessToken !== null &&
+      cachedAccessToken !== token &&
+      (cachedSessionIdentity === null || nextIdentity === null));
 
-  if (identityChanged) {
-    authSessionEpoch += 1;
-    inFlightGetRequests.clear();
+  if (sessionBoundaryChanged) {
+    invalidateTenantInFlightRequests();
   }
   cachedAccessToken = token;
-  if (nextIdentity) {
-    cachedSessionIdentity = nextIdentity;
-  }
+  cachedSessionIdentity = nextIdentity;
 }
 
 export function clearCachedAccessToken(): void {
   cachedAccessToken = null;
   cachedSessionIdentity = null;
-  authSessionEpoch += 1;
-  inFlightGetRequests.clear();
+  invalidateTenantInFlightRequests();
 }
 
 export function getCachedAccessToken(): string | null {
@@ -147,6 +178,9 @@ function ensureAuthListener(): void {
 // Subscribe to auth state changes immediately in browser context
 if (typeof window !== "undefined") {
   ensureAuthListener();
+  window.addEventListener(TENANT_CONTEXT_CHANGED_EVENT, () => {
+    inFlightGetRequests.clear();
+  });
 }
 
 /**
@@ -164,7 +198,7 @@ async function getOrFetchAccessToken(): Promise<string | null> {
   // 2. Cookie extraction fallback for immediate cold start
   const cookieToken = extractTokenFromCookie();
   if (cookieToken) {
-    cachedAccessToken = cookieToken;
+    setCachedAccessToken(cookieToken);
     ensureAuthListener();
     return cookieToken;
   }
@@ -176,6 +210,7 @@ async function getOrFetchAccessToken(): Promise<string | null> {
 
   // 4. Cold-start fallback: query Supabase getSession() once with a timeout safety
   ensureAuthListener();
+  const initEpoch = authSessionEpoch;
   sessionInitPromise = (async () => {
     try {
       const supabase = createClient();
@@ -186,7 +221,9 @@ async function getOrFetchAccessToken(): Promise<string | null> {
       const {
         data: { session },
       } = await Promise.race([sessionPromise, timeoutPromise]);
-      cachedAccessToken = session?.access_token || null;
+      if (initEpoch === authSessionEpoch) {
+        setCachedAccessToken(session?.access_token ?? null);
+      }
       return cachedAccessToken;
     } catch {
       return null;
@@ -219,6 +256,29 @@ client.interceptors.request.use(
       const isRemembered = localStorage.getItem("clixpro_remember_me") === "1";
       config.headers["X-Remember-Me"] = isRemembered ? "true" : "false";
 
+      const activeTenantId = getActiveTenantId();
+      const requestUrl = String(config.url || "");
+      const isPlatformEndpoint =
+        requestUrl.startsWith("/super-admin") || requestUrl.startsWith("super-admin");
+      const hasExplicitTenantHeader = Boolean(
+        config.headers["X-Tenant-Id"] ?? config.headers["x-tenant-id"]
+      );
+      if (activeTenantId && !isPlatformEndpoint && !hasExplicitTenantHeader) {
+        config.headers["X-Tenant-Id"] = activeTenantId;
+      }
+
+      const requestConfigWithMeta = config as InternalAxiosRequestConfig & {
+        _requestEpoch?: number;
+        _abortController?: AbortController;
+      };
+      requestConfigWithMeta._requestEpoch = authSessionEpoch;
+      if (!config.signal) {
+        const controller = new AbortController();
+        requestConfigWithMeta._abortController = controller;
+        config.signal = controller.signal;
+        activeRequestControllers.add(controller);
+      }
+
       try {
         const token = await getOrFetchAccessToken();
         if (token) {
@@ -248,8 +308,43 @@ client.interceptors.request.use(
 );
 
 client.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const reqConfig = response.config as InternalAxiosRequestConfig & {
+      _requestEpoch?: number;
+      _abortController?: AbortController;
+    };
+    if (reqConfig?._abortController) {
+      activeRequestControllers.delete(reqConfig._abortController);
+    }
+    if (
+      typeof reqConfig?._requestEpoch === "number" &&
+      reqConfig._requestEpoch !== authSessionEpoch
+    ) {
+      return Promise.reject(
+        new Error("Application context or session changed while request was in flight")
+      );
+    }
+    return response;
+  },
   async (error) => {
+    const reqConfig = error?.config as
+      | (InternalAxiosRequestConfig & {
+          _requestEpoch?: number;
+          _abortController?: AbortController;
+        })
+      | undefined;
+    if (reqConfig?._abortController) {
+      activeRequestControllers.delete(reqConfig._abortController);
+      if (
+        reqConfig._abortController.signal.aborted &&
+        typeof reqConfig._requestEpoch === "number" &&
+        reqConfig._requestEpoch !== authSessionEpoch
+      ) {
+        return Promise.reject(
+          new Error("Session changed while request was in flight")
+        );
+      }
+    }
     if (typeof window !== "undefined") {
       if (error?.response?.status === 403) {
         const errorData = error.response?.data;
@@ -267,6 +362,24 @@ client.interceptors.response.use(
               },
             })
           );
+        } else {
+          const msg = String(errorData?.message || "");
+          const code = String(errorData?.code || "");
+          const isTenantContextError =
+            code === "OWN_COMPANY_NOT_CONFIGURED" ||
+            code === "OWN_COMPANY_SUSPENDED" ||
+            msg.includes("Target organization is suspended") ||
+            msg.includes("own-company CRM workspace") ||
+            msg.includes("specify a target tenant") ||
+            msg.includes("Invalid or unauthorized tenant") ||
+            msg.includes("Access to requested tenant is denied");
+          if (isTenantContextError) {
+            window.dispatchEvent(
+              new CustomEvent(TENANT_ACCESS_ERROR_EVENT, {
+                detail: { message: msg, code, route: window.location.pathname },
+              })
+            );
+          }
         }
       } else if (error?.response?.status === 401) {
         const msg = String(error.response?.data?.message || "");
@@ -318,14 +431,30 @@ client.get = function <T = unknown, R = AxiosResponse<T>, D = unknown>(
 
   const requestEpoch = authSessionEpoch;
   const currency = localStorage.getItem("orbit_currency") || "INR";
+  const rawHeaders = (config?.headers ?? {}) as Record<string, unknown>;
+  const isPlatformEndpoint =
+    url.startsWith("/super-admin") || url.startsWith("super-admin");
+  const activeTenantId = !isPlatformEndpoint ? getActiveTenantId() : null;
+  const explicitTenantHeader = rawHeaders["X-Tenant-Id"] ?? rawHeaders["x-tenant-id"];
+  const tenantHint = String(explicitTenantHeader ?? activeTenantId ?? "");
+  const effectiveConfig =
+    activeTenantId && !explicitTenantHeader
+      ? {
+          ...config,
+          headers: {
+            ...rawHeaders,
+            "X-Tenant-Id": activeTenantId,
+          },
+        }
+      : config;
   const paramKey = config?.params ? JSON.stringify(config.params) : "";
-  const dedupeKey = `GET:${requestEpoch}:${url}:${currency}:${paramKey}`;
+  const dedupeKey = `GET:${requestEpoch}:${url}:${currency}:${tenantHint}:${paramKey}`;
 
   if (inFlightGetRequests.has(dedupeKey)) {
     return inFlightGetRequests.get(dedupeKey) as Promise<R>;
   }
 
-  const fetchPromise = (originalGet<T, R, D>(url, config) as Promise<R>).then(
+  const fetchPromise = (originalGet<T, R, D>(url, effectiveConfig as AxiosRequestConfig<D>) as Promise<R>).then(
     (response) => {
       if (requestEpoch !== authSessionEpoch) {
         return Promise.reject(

@@ -5,6 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { RequestWithContext } from '../common/types/request.types';
 import { ROLES_KEY } from './roles.decorator';
 
 @Injectable()
@@ -21,7 +22,7 @@ export class RolesGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<RequestWithContext>();
     if (request.isSuperAdmin || request.isOrgOwner) {
       return true;
     }
@@ -61,8 +62,8 @@ export class RolesGuard implements CanActivate {
     // For custom roles: Check if user's permissions satisfy the module access
     if (userRole.permissions && Array.isArray(userRole.permissions)) {
       const activeModules = userRole.permissions
-        .filter((p: any) => p.hasAccess)
-        .map((p: any) => (p.module || '').toLowerCase().replace(/[\s_]+/g, ''));
+        .filter((p) => p.hasAccess)
+        .map((p) => (p.module || '').toLowerCase().replace(/[\s_]+/g, ''));
 
       const normalizedRoles = requiredRoles.map((r) =>
         r.toLowerCase().replace(/[\s_]+/g, ''),

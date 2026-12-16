@@ -7,7 +7,7 @@ import {
   BrandingMediaJobPayload,
   MEDIA_JOB_NAMES,
 } from '../interfaces/media-jobs';
-import { QUEUE_NAMES } from '../queue.constants';
+import { QUEUE_NAMES, isBullQueueReady } from '../queue.constants';
 
 export const MEDIA_DEFAULT_JOB_OPTS = {
   attempts: 3,
@@ -33,7 +33,9 @@ export class MediaQueueProducer {
    * Helper to check if queue is available (e.g. during disconnected/testing environments).
    */
   public isQueueAvailable(): boolean {
-    return Boolean(this.mediaQueue);
+    return isBullQueueReady(
+      this.mediaQueue as unknown as { client?: { status?: string } },
+    );
   }
 
   /**

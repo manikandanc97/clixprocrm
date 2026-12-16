@@ -19,7 +19,26 @@ jest.mock('@supabase/supabase-js', () => ({
 
 describe('EmployeesService Security - Account Takeover Prevention', () => {
   let service: EmployeesService;
-  let prismaMock: any;
+  let prismaMock: {
+    role: { findFirst: jest.Mock; findUnique: jest.Mock };
+    tenantUser: {
+      findMany: jest.Mock;
+      count: jest.Mock;
+      findUnique: jest.Mock;
+      findFirst: jest.Mock;
+      upsert: jest.Mock;
+      update: jest.Mock;
+    };
+    invitation: {
+      findUnique: jest.Mock;
+      upsert: jest.Mock;
+      deleteMany: jest.Mock;
+    };
+    user: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
+    department: { findFirst: jest.Mock };
+    auditLog: { create: jest.Mock };
+    withTenantContext: jest.Mock;
+  };
   const origSupabaseUrl = process.env.SUPABASE_URL;
   const origServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -68,11 +87,21 @@ describe('EmployeesService Security - Account Takeover Prevention', () => {
       user: {
         findUnique: jest.fn(),
         create: jest.fn(),
-        update: jest.fn().mockImplementation(({ where, data }) => ({
-          id: where?.id || data?.id || 'mock-user-id',
-          name: data?.name || 'Mock User',
-          email: 'existing-user@example.com',
-        })),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({
+              where,
+              data,
+            }: {
+              where?: { id?: string };
+              data?: { id?: string; name?: string };
+            }) => ({
+              id: where?.id || data?.id || 'mock-user-id',
+              name: data?.name || 'Mock User',
+              email: 'existing-user@example.com',
+            }),
+          ),
       },
       department: {
         findFirst: jest.fn(),
@@ -82,7 +111,10 @@ describe('EmployeesService Security - Account Takeover Prevention', () => {
       },
       withTenantContext: jest
         .fn()
-        .mockImplementation((ctx, cb) => cb(prismaMock)),
+        .mockImplementation(
+          (_ctx: unknown, cb: (tx: typeof prismaMock) => unknown) =>
+            cb(prismaMock),
+        ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -143,7 +175,7 @@ describe('EmployeesService Security - Account Takeover Prevention', () => {
     expect(mockSupabaseAdmin.updateUserById).not.toHaveBeenCalled();
 
     // Verify temporaryPassword is NOT returned in response
-    expect((result as any).temporaryPassword).toBeUndefined();
+    expect('temporaryPassword' in result).toBe(false);
     expect(result.email).toBe('existing-user@example.com');
   });
 
@@ -170,15 +202,15 @@ describe('EmployeesService Security - Account Takeover Prevention', () => {
       'temp-password-abc',
     );
 
-    expect((result as any).temporaryPassword).toBeUndefined();
+    expect('temporaryPassword' in result).toBe(false);
     expect(result.inviteToken).toBeDefined();
 
     // Verify token stored in DB is SHA-256 hashed and not the raw token
     expect(prismaMock.invitation.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: expect.objectContaining({
-          token: expect.not.stringMatching(result.inviteToken),
-        }),
+          token: expect.not.stringMatching(result.inviteToken) as unknown,
+        }) as unknown,
       }),
     );
   });
@@ -205,7 +237,11 @@ describe('EmployeesService Security - Account Takeover Prevention', () => {
       'Hash Test',
     );
 
-    const upsertCall = prismaMock.invitation.upsert.mock.calls[0][0];
+    const upsertCall = (
+      prismaMock.invitation.upsert.mock.calls[0] as unknown[]
+    )[0] as {
+      create: { token: string };
+    };
     const storedToken = upsertCall.create.token;
 
     // Hashed token is 64 hex characters (SHA-256)

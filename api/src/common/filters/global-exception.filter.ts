@@ -22,7 +22,6 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         ? exception.getStatus()
         : HttpStatus.INTERNAL_SERVER_ERROR;
 
-    const isProd = process.env.NODE_ENV === 'production';
     let message = 'Internal server error';
     let errorName: string | undefined = undefined;
 
@@ -31,11 +30,19 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       if (typeof res === 'string') {
         message = res;
       } else if (typeof res === 'object' && res !== null) {
-        const r = res as any;
-        message = Array.isArray(r.message)
-          ? r.message.join(', ')
-          : r.message ||
-            (typeof r.error === 'string' ? r.error : JSON.stringify(r));
+        const r = res as {
+          message?: unknown;
+          error?: unknown;
+        };
+        if (Array.isArray(r.message)) {
+          message = r.message.map(String).join(', ');
+        } else if (typeof r.message === 'string') {
+          message = r.message;
+        } else if (typeof r.error === 'string') {
+          message = r.error;
+        } else {
+          message = JSON.stringify(r);
+        }
         errorName = typeof r.error === 'string' ? r.error : undefined;
       }
     }

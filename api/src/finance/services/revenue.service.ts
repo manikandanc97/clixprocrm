@@ -95,7 +95,10 @@ export class RevenueService {
     return deleted;
   }
 
-  async getRevenueTargetAnalytics(tenantId: string, filters: any = {}) {
+  async getRevenueTargetAnalytics(
+    tenantId: string,
+    filters: { period?: string; employee?: string; status?: string } = {},
+  ) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const targets = await tx.revenueTarget.findMany({
         where: { tenantId, isActive: true },

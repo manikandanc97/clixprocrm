@@ -18,7 +18,7 @@ export class CreateContactDto {
   company: string;
 
   @IsOptional()
-  @ValidateIf((o) => o.email !== '')
+  @ValidateIf((o: CreateContactDto) => o.email !== '')
   @IsEmail({}, { message: 'Invalid email' })
   email?: string;
 

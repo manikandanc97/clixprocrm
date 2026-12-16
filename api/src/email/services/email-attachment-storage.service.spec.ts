@@ -8,9 +8,38 @@ import { ParsedEmailAttachment } from './mime-parser.service';
 describe('EmailAttachmentStorageService Suite', () => {
   let service: EmailAttachmentStorageService;
 
+  const originalSupabaseUrl = process.env.SUPABASE_URL;
+  const originalSupabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const originalSupabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+
   const TENANT_A = 'tenant-uuid-1111';
   const TENANT_B = 'tenant-uuid-2222';
   const MESSAGE_ID = 'msg-uuid-9999';
+
+  beforeAll(() => {
+    // This is an isolated unit suite. Never let ambient developer/CI
+    // credentials turn storage assertions into live Supabase requests.
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_ANON_KEY;
+  });
+
+  afterAll(() => {
+    if (originalSupabaseUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = originalSupabaseUrl;
+
+    if (originalSupabaseServiceRoleKey === undefined) {
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    } else {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = originalSupabaseServiceRoleKey;
+    }
+
+    if (originalSupabaseAnonKey === undefined) {
+      delete process.env.SUPABASE_ANON_KEY;
+    } else {
+      process.env.SUPABASE_ANON_KEY = originalSupabaseAnonKey;
+    }
+  });
 
   beforeEach(() => {
     service = new EmailAttachmentStorageService();

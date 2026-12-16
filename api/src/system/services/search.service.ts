@@ -179,7 +179,7 @@ export class SearchService {
       ...deals.map((d) => ({
         id: d.id,
         title: d.name,
-        subtitle: `Value: ${d.value}`,
+        subtitle: `Value: ${String(d.value)}`,
         type: 'Deal',
         url: `/pipeline`,
       })),

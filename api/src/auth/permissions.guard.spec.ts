@@ -12,7 +12,11 @@ describe('PermissionsGuard Security Validation', () => {
   });
 
   function createMockContext(
-    userRole: any,
+    userRole: {
+      name: string;
+      isActive?: boolean;
+      permissions: Array<string | { module: string; hasAccess: boolean }>;
+    },
     requiredPermissions?: string[],
   ): ExecutionContext {
     jest
@@ -25,7 +29,7 @@ describe('PermissionsGuard Security Validation', () => {
       }),
       getHandler: () => ({}),
       getClass: () => ({}),
-    } as any;
+    } as unknown as ExecutionContext;
   }
 
   describe('1. Platform & Admin Role Bypasses', () => {

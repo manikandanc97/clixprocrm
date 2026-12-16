@@ -12,7 +12,6 @@ import { getSessionTimeoutConfig } from '../common/utils/session-config.util';
 import { NotificationsService } from '../notifications/services/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  AUTH_SESSION_REVOKED_TTL_SECONDS,
   authCacheKeys,
   ensureUserAndTenantVersions,
   getAuthRedisClient,
@@ -452,7 +451,10 @@ export class SupabaseAuthGuard implements CanActivate {
         'User account is deactivated or suspended',
       );
     }
-    if (effectiveUser.mustResetPassword && !isPasswordResetAllowedPath(requestUrl)) {
+    if (
+      effectiveUser.mustResetPassword &&
+      !isPasswordResetAllowedPath(requestUrl)
+    ) {
       throw new ForbiddenException(
         'PASSWORD_RESET_REQUIRED: An administrator has required that you reset your password before continuing.',
       );
@@ -528,74 +530,69 @@ export class SupabaseAuthGuard implements CanActivate {
     const prisma = this.prisma!;
     let authDbError = false;
 
-    const [
-      dbPlatformState,
-      dbPlatformConfig,
-      dbUser,
-      dbTenant,
-      sessionRecord,
-    ] = await Promise.all([
-      prisma.platformSecurityState
-        ?.findUnique({ where: { id: 'global' } })
-        ?.catch(() => null),
-      prisma.platformConfig
-        ?.findUnique({ where: { id: 'global' } })
-        ?.catch(() => null),
-      prisma.user
-        ?.findUnique({
-          where: { id: userId },
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            avatar: true,
-            status: true,
-            securityStatus: true,
-            mustResetPassword: true,
-            isSuperAdmin: true,
-          },
-        })
-        ?.catch(() => {
-          authDbError = true;
-          return null;
-        }),
-      tenantId && !isSuperAdminHint
-        ? prisma.tenant
-            ?.findUnique({
-              where: { id: tenantId },
-              select: { securityStatus: true },
-            })
-            ?.catch(() => null)
-        : Promise.resolve(null),
-      prisma.userSession
-        ?.findUnique({
-          where: { sessionId },
-          select: {
-            id: true,
-            userId: true,
-            createdAt: true,
-            lastActiveAt: true,
-            expiresAt: true,
-            revokedAt: true,
-            rememberMe: true,
-          },
-        })
-        ?.catch((err: unknown) => {
-          authDbError = true;
-          const msg = err instanceof Error ? err.message : String(err);
-          this.logger.warn(`Session lookup failed: ${msg}`);
-          return null;
-        }),
-    ]);
+    const [dbPlatformState, dbPlatformConfig, dbUser, dbTenant, sessionRecord] =
+      await Promise.all([
+        prisma.platformSecurityState
+          ?.findUnique({ where: { id: 'global' } })
+          ?.catch(() => null),
+        prisma.platformConfig
+          ?.findUnique({ where: { id: 'global' } })
+          ?.catch(() => null),
+        prisma.user
+          ?.findUnique({
+            where: { id: userId },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              phone: true,
+              avatar: true,
+              status: true,
+              securityStatus: true,
+              mustResetPassword: true,
+              isSuperAdmin: true,
+            },
+          })
+          ?.catch(() => {
+            authDbError = true;
+            return null;
+          }),
+        tenantId && !isSuperAdminHint
+          ? prisma.tenant
+              ?.findUnique({
+                where: { id: tenantId },
+                select: { securityStatus: true },
+              })
+              ?.catch(() => null)
+          : Promise.resolve(null),
+        prisma.userSession
+          ?.findUnique({
+            where: { sessionId },
+            select: {
+              id: true,
+              userId: true,
+              createdAt: true,
+              lastActiveAt: true,
+              expiresAt: true,
+              revokedAt: true,
+              rememberMe: true,
+            },
+          })
+          ?.catch((err: unknown) => {
+            authDbError = true;
+            const msg = err instanceof Error ? err.message : String(err);
+            this.logger.warn(`Session lookup failed: ${msg}`);
+            return null;
+          }),
+      ]);
 
     return {
       authDbError,
-      dbPlatformState: (dbPlatformState as PlatformStateSnapshot | null) ?? null,
-      dbPlatformConfig: (dbPlatformConfig as PlatformStateSnapshot | null) ?? null,
-      dbUser: (dbUser as DbAuthUserSnapshot | null) ?? null,
-      dbTenant: (dbTenant as { securityStatus?: string | null } | null) ?? null,
-      sessionRecord: (sessionRecord as SessionRecordSnapshot | null) ?? null,
+      dbPlatformState: dbPlatformState ?? null,
+      dbPlatformConfig: dbPlatformConfig ?? null,
+      dbUser: dbUser ?? null,
+      dbTenant: dbTenant ?? null,
+      sessionRecord: sessionRecord ?? null,
     };
   }
 
@@ -658,7 +655,11 @@ export class SupabaseAuthGuard implements CanActivate {
         );
       }
 
-      setLocalPlatformStateCache(dbPlatformState, dbPlatformConfig, now + 30000);
+      setLocalPlatformStateCache(
+        dbPlatformState,
+        dbPlatformConfig,
+        now + 30000,
+      );
       if (redis && !redisUnavailable) {
         void withRedisTimeout(
           redis.set(

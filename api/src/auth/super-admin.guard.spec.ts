@@ -3,11 +3,15 @@ import {
   ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
+import type { PrismaService } from '../prisma/prisma.service';
 import { TenantContextService } from '../common/context/tenant-context.service';
 import { SuperAdminGuard } from './super-admin.guard';
 
 describe('SuperAdminGuard Comprehensive Security Suite', () => {
-  let mockPrisma: any;
+  let mockPrisma: {
+    user: { findUnique: jest.Mock };
+    auditLog: { create: jest.Mock };
+  };
   let tenantContextService: TenantContextService;
   let superAdminGuard: SuperAdminGuard;
 
@@ -22,15 +26,18 @@ describe('SuperAdminGuard Comprehensive Security Suite', () => {
     };
 
     tenantContextService = new TenantContextService();
-    superAdminGuard = new SuperAdminGuard(mockPrisma, tenantContextService);
+    superAdminGuard = new SuperAdminGuard(
+      mockPrisma as unknown as PrismaService,
+      tenantContextService,
+    );
   });
 
   function createMockContext(
-    user: any,
+    user: unknown,
     headers: Record<string, string> = {},
-    extra: Record<string, any> = {},
+    extra: Record<string, unknown> = {},
   ): ExecutionContext {
-    const request: any = {
+    const request: Record<string, unknown> = {
       user,
       headers,
       ip: '127.0.0.1',
@@ -43,7 +50,7 @@ describe('SuperAdminGuard Comprehensive Security Suite', () => {
       }),
       getHandler: () => ({}),
       getClass: () => ({}),
-    } as any;
+    } as unknown as ExecutionContext;
   }
 
   describe('1. Unauthenticated Request', () => {
@@ -148,7 +155,7 @@ describe('SuperAdminGuard Comprehensive Security Suite', () => {
         status: 'ACTIVE',
       });
 
-      let caughtError: any;
+      let caughtError: unknown;
       try {
         await superAdminGuard.canActivate(context);
       } catch (err) {
@@ -156,12 +163,14 @@ describe('SuperAdminGuard Comprehensive Security Suite', () => {
       }
 
       expect(caughtError).toBeInstanceOf(ForbiddenException);
-      const res = caughtError.getResponse();
+      const res = (caughtError as ForbiddenException).getResponse();
       expect(res).toEqual(
         expect.objectContaining({
           statusCode: 403,
           code: 'AAL2_REQUIRED',
-          message: expect.stringContaining('AAL2 session assurance required'),
+          message: expect.stringContaining(
+            'AAL2 session assurance required',
+          ) as unknown,
         }),
       );
 
@@ -171,7 +180,7 @@ describe('SuperAdminGuard Comprehensive Security Suite', () => {
             userId: 'super-admin-1',
             action: 'AAL2_REQUIRED_DENIED',
             module: 'SuperAdmin',
-          }),
+          }) as unknown,
         }),
       );
     });
@@ -193,7 +202,9 @@ describe('SuperAdminGuard Comprehensive Security Suite', () => {
         const allowed = await superAdminGuard.canActivate(context);
         expect(allowed).toBe(true);
 
-        const req = context.switchToHttp().getRequest();
+        const req = context
+          .switchToHttp()
+          .getRequest<Record<string, unknown>>();
         expect(req.isSuperAdmin).toBe(true);
 
         // Verify AsyncLocalStorage context was set for platform queries

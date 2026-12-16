@@ -1,84 +1,129 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { PrismaService } from '../prisma/prisma.service';
 import { AuditArchiveService } from '../common/audit/archive/audit-archive.service';
 import { buildAuditObjectKey } from '../common/audit/archive/s3-object-lock.provider';
 import { AuditLoggerService } from '../common/audit/audit-logger.service';
 
+interface MockAuditLogRow {
+  id?: string;
+  tenantId?: string | null;
+  [key: string]: unknown;
+}
+
+interface MockOutboxRow {
+  id: string;
+  attempts: number;
+  status?: string;
+  auditLogId?: string;
+  createdAt: Date;
+  [key: string]: unknown;
+}
+
 describe('P2 External WORM Backup & Integrity Monitoring Suite', () => {
-  let mockPrisma: any;
   let auditLogger: AuditLoggerService;
   let archiveService: AuditArchiveService;
-  let storedLogs: any[] = [];
-  let storedOutbox: any[] = [];
+  let storedLogs: MockAuditLogRow[] = [];
+  let storedOutbox: MockOutboxRow[] = [];
 
   beforeEach(() => {
     storedLogs = [];
     storedOutbox = [];
 
-    mockPrisma = {
+    const mockPrisma = {
       $executeRawUnsafe: jest.fn().mockResolvedValue(1),
-      $transaction: jest.fn().mockImplementation((cb) => cb(mockPrisma)),
+      $transaction: jest.fn(),
       auditLog: {
-        findFirst: jest.fn().mockImplementation(({ where }) => {
-          const tenantId = where?.tenantId;
-          const matching = storedLogs.filter((l) =>
-            tenantId !== undefined ? l.tenantId === tenantId : true,
-          );
-          return Promise.resolve(matching[matching.length - 1] || null);
-        }),
-        findMany: jest.fn().mockImplementation(({ where }) => {
-          const tenantId = where?.tenantId;
-          const matching = storedLogs.filter((l) =>
-            tenantId !== undefined ? l.tenantId === tenantId : true,
-          );
-          return Promise.resolve([...matching]);
-        }),
-        findUnique: jest.fn().mockImplementation(({ where }) => {
-          const found = storedLogs.find((l) => l.id === where.id);
-          return Promise.resolve(found || null);
-        }),
-        create: jest.fn().mockImplementation(({ data }) => {
-          const record = { ...data };
-          storedLogs.push(record);
-          return Promise.resolve(record);
-        }),
+        findFirst: jest
+          .fn()
+          .mockImplementation(
+            ({ where }: { where?: { tenantId?: string | null } }) => {
+              const tenantId = where?.tenantId;
+              const matching = storedLogs.filter((l) =>
+                tenantId !== undefined ? l.tenantId === tenantId : true,
+              );
+              return Promise.resolve(matching[matching.length - 1] || null);
+            },
+          ),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            ({ where }: { where?: { tenantId?: string | null } }) => {
+              const tenantId = where?.tenantId;
+              const matching = storedLogs.filter((l) =>
+                tenantId !== undefined ? l.tenantId === tenantId : true,
+              );
+              return Promise.resolve([...matching]);
+            },
+          ),
+        findUnique: jest
+          .fn()
+          .mockImplementation(({ where }: { where: { id: string } }) => {
+            const found = storedLogs.find((l) => l.id === where.id);
+            return Promise.resolve(found || null);
+          }),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: MockAuditLogRow }) => {
+            const record: MockAuditLogRow = { ...data };
+            storedLogs.push(record);
+            return Promise.resolve(record);
+          }),
       },
       auditArchiveOutbox: {
-        create: jest.fn().mockImplementation(({ data }) => {
-          const record = {
-            id: `outbox-${storedOutbox.length + 1}`,
-            attempts: 0,
-            createdAt: new Date(),
-            ...data,
-          };
-          storedOutbox.push(record);
-          return Promise.resolve(record);
-        }),
-        findMany: jest.fn().mockImplementation(({ where }) => {
-          const items = storedOutbox.filter((o) => {
-            if (where?.status && o.status !== where.status) return false;
-            return true;
-          });
-          return Promise.resolve(
-            items.map((o) => ({
-              ...o,
-              auditLog: storedLogs.find((l) => l.id === o.auditLogId),
-            })),
-          );
-        }),
-        update: jest.fn().mockImplementation(({ where, data }) => {
-          const idx = storedOutbox.findIndex((o) => o.id === where.id);
-          if (idx !== -1) {
-            storedOutbox[idx] = { ...storedOutbox[idx], ...data };
-            return Promise.resolve(storedOutbox[idx]);
-          }
-          return Promise.resolve(null);
-        }),
+        create: jest
+          .fn()
+          .mockImplementation(({ data }: { data: Record<string, unknown> }) => {
+            const record: MockOutboxRow = {
+              id: `outbox-${storedOutbox.length + 1}`,
+              attempts: 0,
+              createdAt: new Date(),
+              ...data,
+            };
+            storedOutbox.push(record);
+            return Promise.resolve(record);
+          }),
+        findMany: jest
+          .fn()
+          .mockImplementation(({ where }: { where?: { status?: string } }) => {
+            const items = storedOutbox.filter((o) => {
+              if (where?.status && o.status !== where.status) return false;
+              return true;
+            });
+            return Promise.resolve(
+              items.map((o) => ({
+                ...o,
+                auditLog: storedLogs.find((l) => l.id === o.auditLogId),
+              })),
+            );
+          }),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({
+              where,
+              data,
+            }: {
+              where: { id: string };
+              data: Record<string, unknown>;
+            }) => {
+              const idx = storedOutbox.findIndex((o) => o.id === where.id);
+              if (idx !== -1) {
+                storedOutbox[idx] = { ...storedOutbox[idx], ...data };
+                return Promise.resolve(storedOutbox[idx]);
+              }
+              return Promise.resolve(null);
+            },
+          ),
       },
     };
+    mockPrisma.$transaction.mockImplementation(
+      (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+    );
 
-    auditLogger = new AuditLoggerService(mockPrisma);
-    archiveService = new AuditArchiveService(mockPrisma);
+    const prismaService = mockPrisma as unknown as PrismaService;
+    auditLogger = new AuditLoggerService(prismaService);
+    archiveService = new AuditArchiveService(prismaService);
   });
 
   describe('1. Transactional Outbox Atomicity', () => {
@@ -101,7 +146,7 @@ describe('P2 External WORM Backup & Integrity Monitoring Suite', () => {
 
   describe('2. Asynchronous S3 WORM Archival & Idempotency', () => {
     it('processes outbox items asynchronously and transitions status to ARCHIVED', async () => {
-      const log = await auditLogger.log({
+      await auditLogger.log({
         tenantId: 'tenant-w-1',
         userId: 'usr-1',
         action: 'LOGIN_SUCCESS',

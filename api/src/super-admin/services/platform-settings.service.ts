@@ -22,7 +22,16 @@ export interface UpdatePlatformSettingsDto {
     allowWorkspaceSelfRegistration?: boolean;
     maintenanceMode?: boolean;
   };
-  platform?: Record<string, any>;
+  platform?: {
+    name?: string;
+    defaultTenantPlan?: string;
+    defaultCurrency?: string;
+    defaultTimezone?: string;
+    allowPublicRegistrations?: boolean;
+    requireEmailVerification?: boolean;
+    allowWorkspaceSelfRegistration?: boolean;
+    maintenanceMode?: boolean;
+  };
 }
 
 @Injectable()
@@ -51,8 +60,8 @@ export class PlatformSettingsService {
       ]);
 
       const activePlans = (rawPlans || [])
-        .filter((p: any) => p.status !== 'ARCHIVED' && p.isActive !== false)
-        .map((p: any) => ({
+        .filter((p) => p.status !== 'ARCHIVED' && p.isActive !== false)
+        .map((p) => ({
           id: p.id,
           name: p.name,
           price: p.price,
@@ -130,7 +139,7 @@ export class PlatformSettingsService {
           databaseStatus: dbStatus,
         },
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       this.logger.error('Failed to get platform settings:', error);
       throw error;
     }
@@ -205,10 +214,14 @@ export class PlatformSettingsService {
       };
 
       const changedFields: string[] = [];
-      const previousValues: Record<string, any> = {};
-      const newValues: Record<string, any> = {};
+      const previousValues: Record<string, unknown> = {};
+      const newValues: Record<string, unknown> = {};
 
-      const checkField = (fieldName: string, newVal: any, prevVal: any) => {
+      const checkField = (
+        fieldName: string,
+        newVal: unknown,
+        prevVal: unknown,
+      ) => {
         if (newVal !== undefined && newVal !== prevVal) {
           changedFields.push(fieldName);
           previousValues[fieldName] = prevVal;
@@ -297,8 +310,8 @@ export class PlatformSettingsService {
           details: {
             actor: adminActorId,
             changedFields,
-            previousValues,
-            newValues,
+            previousValues: previousValues,
+            newValues: newValues,
             result: 'SUCCESS',
             timestamp: new Date().toISOString(),
           },

@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
+import { getErrorMessage } from '../../common/types/error.types';
 import {
   AggregateQueueMetrics,
   DeadLetterJobRecord,
@@ -155,9 +156,9 @@ export class QueueMetricsService implements OnModuleInit {
         counts,
         isPaused,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Failed to retrieve metrics for queue "${queueName}": ${err?.message || err}`,
+        `Failed to retrieve metrics for queue "${queueName}": ${getErrorMessage(err)}`,
       );
       return {
         queueName,
@@ -257,24 +258,35 @@ export class QueueMetricsService implements OnModuleInit {
         offset + limit - 1,
       );
 
-      return failedJobs.map((job) => ({
-        id: String(job.id),
-        name: job.name,
-        queueName,
-        tenantId: job.data?.tenantId,
-        userId: job.data?.userId,
-        correlationId: job.data?.correlationId,
-        failedReason: job.failedReason,
-        attemptsMade: job.attemptsMade,
-        timestamp: job.timestamp,
-        processedOn: job.processedOn,
-        finishedOn: job.finishedOn,
-        stacktrace: job.stacktrace || [],
-        data: this.sanitizePayload(job.data),
-      }));
-    } catch (err: any) {
+      return failedJobs.map((job) => {
+        const rawData: unknown = job.data;
+        const data =
+          rawData && typeof rawData === 'object'
+            ? (rawData as Record<string, unknown>)
+            : undefined;
+        return {
+          id: String(job.id),
+          name: job.name,
+          queueName,
+          tenantId:
+            typeof data?.tenantId === 'string' ? data.tenantId : undefined,
+          userId: typeof data?.userId === 'string' ? data.userId : undefined,
+          correlationId:
+            typeof data?.correlationId === 'string'
+              ? data.correlationId
+              : undefined,
+          failedReason: job.failedReason,
+          attemptsMade: job.attemptsMade,
+          timestamp: job.timestamp,
+          processedOn: job.processedOn,
+          finishedOn: job.finishedOn,
+          stacktrace: job.stacktrace || [],
+          data: this.sanitizePayload(job.data),
+        };
+      });
+    } catch (err: unknown) {
       this.logger.error(
-        `Failed to retrieve dead-letter jobs for queue "${queueName}": ${err?.message || err}`,
+        `Failed to retrieve dead-letter jobs for queue "${queueName}": ${getErrorMessage(err)}`,
       );
       return [];
     }
@@ -312,13 +324,14 @@ export class QueueMetricsService implements OnModuleInit {
         success: true,
         message: `Job "${jobId}" successfully re-queued in "${queueName}"`,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const message = getErrorMessage(err);
       this.logger.error(
-        `[DEAD-LETTER] Failed to retry job "${jobId}" in queue "${queueName}": ${err?.message || err}`,
+        `[DEAD-LETTER] Failed to retry job "${jobId}" in queue "${queueName}": ${message}`,
       );
       return {
         success: false,
-        message: `Failed to retry job: ${err?.message || err}`,
+        message: `Failed to retry job: ${message}`,
       };
     }
   }
@@ -345,9 +358,9 @@ export class QueueMetricsService implements OnModuleInit {
         `[DEAD-LETTER] Cleaned ${count} failed jobs from queue "${queueName}"`,
       );
       return { cleanedCount: count };
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `[DEAD-LETTER] Failed to clean failed jobs from queue "${queueName}": ${err?.message || err}`,
+        `[DEAD-LETTER] Failed to clean failed jobs from queue "${queueName}": ${getErrorMessage(err)}`,
       );
       return { cleanedCount: 0 };
     }
@@ -356,14 +369,14 @@ export class QueueMetricsService implements OnModuleInit {
   /**
    * Sanitizes payload data by redacting sensitive keys and byte buffers.
    */
-  public sanitizePayload(data: any): Record<string, any> {
+  public sanitizePayload(data: unknown): Record<string, unknown> {
     if (!data || typeof data !== 'object') {
       return {};
     }
 
-    const sanitized: Record<string, any> = {};
+    const sanitized: Record<string, unknown> = {};
 
-    for (const [key, val] of Object.entries(data)) {
+    for (const [key, val] of Object.entries(data as Record<string, unknown>)) {
       const isSensitive = SENSITIVE_KEY_PATTERNS.some((pattern) =>
         pattern.test(key),
       );

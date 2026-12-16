@@ -12,6 +12,10 @@ import {
 } from '@nestjs/common';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
+import {
+  assertAuthenticatedRequest,
+  type SuperAdminRequest,
+} from '../../common/types/request.types';
 import { PlatformAiService } from '../services/platform-ai.service';
 
 @Controller('super-admin/ai')
@@ -35,9 +39,10 @@ export class PlatformAiController {
   async setPlanDefaultModel(
     @Param('planId') planId: string,
     @Body('modelId') modelId: string,
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
-    const actorId = req.user?.id || req.user?.sub;
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const res = await this.platformAiService.setPlanDefaultModel(
       planId,
       modelId,
@@ -49,10 +54,17 @@ export class PlatformAiController {
   @Put('plans/:planId')
   async updatePlanAiConfiguration(
     @Param('planId') planId: string,
-    @Body() body: any,
-    @Req() req: any,
+    @Body()
+    body: {
+      aiEnabled?: boolean;
+      aiLevel?: string;
+      dailyTokenLimit?: number;
+      allowedModelIds?: string[];
+    },
+    @Req() req: SuperAdminRequest,
   ) {
-    const actorId = req.user?.id || req.user?.sub;
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const res = await this.platformAiService.updatePlanAiConfiguration(
       planId,
       body,
@@ -65,9 +77,10 @@ export class PlatformAiController {
   async toggleAvailability(
     @Param('id') modelId: string,
     @Body('isAvailable') isAvailable: boolean,
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
-    const actorId = req.user?.id || req.user?.sub;
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const model = await this.platformAiService.toggleModelAvailability(
       modelId,
       isAvailable,
@@ -80,9 +93,10 @@ export class PlatformAiController {
   async updateModelStatus(
     @Param('id') modelId: string,
     @Body('status') status: string,
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
-    const actorId = req.user?.id || req.user?.sub;
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const model = await this.platformAiService.updateModelStatus(
       modelId,
       status,
@@ -94,9 +108,10 @@ export class PlatformAiController {
   @Patch('global')
   async toggleGlobalAiKillswitch(
     @Body('enabled') enabled: boolean,
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
-    const actorId = req.user?.id || req.user?.sub;
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const res = await this.platformAiService.toggleGlobalAiKillswitch(
       enabled,
       actorId,
@@ -105,15 +120,23 @@ export class PlatformAiController {
   }
 
   @Post('models/:id/set-default')
-  async setDefaultModel(@Param('id') modelId: string, @Req() req: any) {
-    const actorId = req.user?.id || req.user?.sub;
+  async setDefaultModel(
+    @Param('id') modelId: string,
+    @Req() req: SuperAdminRequest,
+  ) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const res = await this.platformAiService.setDefaultModel(modelId, actorId);
     return res;
   }
 
   @Post('models/:id/set-fallback')
-  async setFallbackModel(@Param('id') modelId: string, @Req() req: any) {
-    const actorId = req.user?.id || req.user?.sub;
+  async setFallbackModel(
+    @Param('id') modelId: string,
+    @Req() req: SuperAdminRequest,
+  ) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const res = await this.platformAiService.setFallbackModel(modelId, actorId);
     return res;
   }

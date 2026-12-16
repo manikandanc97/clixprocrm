@@ -1,7 +1,23 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 
+interface MockLead {
+  id: string;
+  tenantId: string;
+  title: string;
+  assignedTo: string;
+}
+
+interface MockCustomer {
+  id: string;
+  tenantId: string;
+  name: string;
+}
+
 describe('P5 IDOR & Tenant Boundary Protection Suite', () => {
-  let mockDatabase: any;
+  let mockDatabase: {
+    leads: MockLead[];
+    customers: MockCustomer[];
+  };
 
   beforeEach(() => {
     mockDatabase = {
@@ -26,8 +42,11 @@ describe('P5 IDOR & Tenant Boundary Protection Suite', () => {
     };
   });
 
-  const getLeadByIdScoped = (id: string, requesterTenantId: string) => {
-    const lead = mockDatabase.leads.find((l: any) => l.id === id);
+  const getLeadByIdScoped = (
+    id: string,
+    requesterTenantId: string,
+  ): MockLead => {
+    const lead = mockDatabase.leads.find((l) => l.id === id);
     if (!lead) throw new NotFoundException('Lead not found');
     if (lead.tenantId !== requesterTenantId) {
       throw new ForbiddenException(
@@ -39,9 +58,9 @@ describe('P5 IDOR & Tenant Boundary Protection Suite', () => {
 
   const updateLeadScoped = (
     id: string,
-    data: any,
+    data: Partial<MockLead>,
     requesterTenantId: string,
-  ) => {
+  ): MockLead => {
     const lead = getLeadByIdScoped(id, requesterTenantId);
     return { ...lead, ...data };
   };

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AsyncLocalStorage } from 'async_hooks';
+import type { UserRoleContext } from '../types/request.types';
 import { RequestTenantContext } from './tenant-context.interface';
 
 @Injectable()
@@ -71,7 +72,7 @@ export class TenantContextService {
   /**
    * Gets the verified user role object from current request context.
    */
-  getUserRole(): any {
+  getUserRole(): UserRoleContext | null | undefined {
     return this.asyncLocalStorage.getStore()?.userRole;
   }
 }

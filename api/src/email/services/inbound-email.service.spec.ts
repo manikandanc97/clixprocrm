@@ -25,11 +25,30 @@ describe('InboundEmailService Suite', () => {
   let verifierService: ConnectionVerifierService;
 
   // In-memory mock database collections
-  let dbAccounts: any[] = [];
-  let dbThreads: any[] = [];
-  let dbMessages: any[] = [];
-  let dbAttachments: any[] = [];
-  let dbTimelineEvents: any[] = [];
+  let dbAccounts: Array<
+    Record<string, unknown> & { id: string; deletedAt?: Date | null }
+  > = [];
+  let dbThreads: Array<
+    Record<string, unknown> & {
+      id: string;
+      deletedAt?: Date | null;
+      lastMessageAt: Date;
+      messageCount: number;
+      unreadCount: number;
+      hasAttachments?: boolean;
+      snippet?: string;
+      externalThreadId?: string;
+    }
+  > = [];
+  let dbMessages: Array<
+    Record<string, unknown> & {
+      id: string;
+      createdAt: Date;
+      internetMessageId?: string;
+    }
+  > = [];
+  let dbAttachments: Array<Record<string, unknown>> = [];
+  let dbTimelineEvents: Array<Record<string, unknown>> = [];
 
   const TEST_KEY =
     'a1b2c3d4e5f67890123456789abcdef0a1b2c3d4e5f67890123456789abcdef0';
@@ -39,149 +58,206 @@ describe('InboundEmailService Suite', () => {
 
   // Mock IMAP Client
   let mockFetchedMessages: FetchedImapMessage[] = [];
+  let mockImapConnect: jest.Mock;
   let mockImapClient: jest.Mocked<IImapClient>;
 
   const mockPrismaService = {
-    withTenantContext: jest.fn(async (ctx, fn) => {
-      const tx = {
-        emailAccount: {
-          findFirst: jest.fn(async ({ where }: any) => {
-            return (
-              dbAccounts.find((item) => {
-                for (const [key, val] of Object.entries(where)) {
-                  if (
-                    key === 'deletedAt' &&
-                    val === null &&
-                    item.deletedAt !== null
-                  )
-                    return false;
-                  if (item[key] !== val) return false;
+    withTenantContext: jest.fn(
+      (_ctx: unknown, fn: (tx: unknown) => Promise<unknown>) => {
+        const tx = {
+          emailAccount: {
+            findFirst: jest.fn(
+              ({ where }: { where: Record<string, unknown> }) => {
+                return Promise.resolve(
+                  dbAccounts.find((item) => {
+                    for (const [key, val] of Object.entries(where)) {
+                      if (
+                        key === 'deletedAt' &&
+                        val === null &&
+                        item.deletedAt !== null
+                      )
+                        return false;
+                      if (item[key] !== val) return false;
+                    }
+                    return true;
+                  }) || null,
+                );
+              },
+            ),
+            update: jest.fn(
+              ({
+                where,
+                data,
+              }: {
+                where: { id: string };
+                data: Record<string, unknown>;
+              }) => {
+                const acc = dbAccounts.find((a) => a.id === where.id);
+                if (acc) {
+                  Object.assign(acc, data);
+                  return Promise.resolve(acc);
                 }
-                return true;
-              }) || null
-            );
-          }),
-          update: jest.fn(async ({ where, data }: any) => {
-            const acc = dbAccounts.find((a) => a.id === where.id);
-            if (acc) {
-              Object.assign(acc, data);
-              return acc;
-            }
-            throw new Error(`Account not found: ${where.id}`);
-          }),
-        },
-        emailThread: {
-          findFirst: jest.fn(async ({ where, orderBy }: any) => {
-            const matches = dbThreads.filter((item) => {
-              for (const [key, val] of Object.entries(where)) {
-                if (
-                  key === 'deletedAt' &&
-                  val === null &&
-                  item.deletedAt !== null
-                )
-                  return false;
-                if (item[key] !== val) return false;
-              }
-              return true;
-            });
-            if (orderBy?.lastMessageAt === 'desc') {
-              matches.sort(
-                (a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime(),
-              );
-            }
-            return matches[0] || null;
-          }),
-          create: jest.fn(async ({ data }: any) => {
-            const newThread = {
-              id: `thread-${dbThreads.length + 1}`,
-              ...data,
-              createdAt: new Date(),
-              updatedAt: new Date(),
-              deletedAt: null,
-            };
-            dbThreads.push(newThread);
-            return newThread;
-          }),
-          update: jest.fn(async ({ where, data }: any) => {
-            const thread = dbThreads.find((t) => t.id === where.id);
-            if (thread) {
-              if (data.messageCount?.increment) {
-                thread.messageCount += data.messageCount.increment;
-              }
-              if (data.unreadCount?.increment) {
-                thread.unreadCount += data.unreadCount.increment;
-              }
-              if (data.hasAttachments !== undefined) {
-                thread.hasAttachments =
-                  thread.hasAttachments || data.hasAttachments;
-              }
-              if (data.lastMessageAt) thread.lastMessageAt = data.lastMessageAt;
-              if (data.snippet) thread.snippet = data.snippet;
-              if (data.externalThreadId)
-                thread.externalThreadId = data.externalThreadId;
-              return thread;
-            }
-            throw new Error(`Thread not found: ${where.id}`);
-          }),
-        },
-        emailMessage: {
-          findFirst: jest.fn(async ({ where, orderBy }: any) => {
-            const matches = dbMessages.filter((item) => {
-              for (const [key, val] of Object.entries(where)) {
-                if (
-                  key === 'internetMessageId' &&
-                  val &&
-                  typeof val === 'object' &&
-                  'in' in val &&
-                  Array.isArray((val as any).in)
-                ) {
-                  if (!(val as any).in.includes(item.internetMessageId))
-                    return false;
-                  continue;
+                return Promise.reject(
+                  new Error(`Account not found: ${where.id}`),
+                );
+              },
+            ),
+          },
+          emailThread: {
+            findFirst: jest.fn(
+              ({
+                where,
+                orderBy,
+              }: {
+                where: Record<string, unknown>;
+                orderBy?: { lastMessageAt?: string };
+              }) => {
+                const matches = dbThreads.filter((item) => {
+                  for (const [key, val] of Object.entries(where)) {
+                    if (
+                      key === 'deletedAt' &&
+                      val === null &&
+                      item.deletedAt !== null
+                    )
+                      return false;
+                    if (item[key] !== val) return false;
+                  }
+                  return true;
+                });
+                if (orderBy?.lastMessageAt === 'desc') {
+                  matches.sort(
+                    (a, b) =>
+                      b.lastMessageAt.getTime() - a.lastMessageAt.getTime(),
+                  );
                 }
-                if (item[key] !== val) return false;
-              }
-              return true;
-            });
-            if (orderBy?.createdAt === 'desc') {
-              matches.sort(
-                (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-              );
-            }
-            return matches[0] || null;
-          }),
+                return Promise.resolve(matches[0] || null);
+              },
+            ),
+            create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
+              const newThread = {
+                id: `thread-${dbThreads.length + 1}`,
+                lastMessageAt: new Date(),
+                messageCount: 0,
+                unreadCount: 0,
+                ...data,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+                deletedAt: null,
+              };
+              dbThreads.push(newThread);
+              return Promise.resolve(newThread);
+            }),
+            update: jest.fn(
+              ({
+                where,
+                data,
+              }: {
+                where: { id: string };
+                data: {
+                  messageCount?: { increment?: number };
+                  unreadCount?: { increment?: number };
+                  hasAttachments?: boolean;
+                  lastMessageAt?: Date;
+                  snippet?: string;
+                  externalThreadId?: string;
+                };
+              }) => {
+                const thread = dbThreads.find((t) => t.id === where.id);
+                if (thread) {
+                  if (data.messageCount?.increment) {
+                    thread.messageCount += data.messageCount.increment;
+                  }
+                  if (data.unreadCount?.increment) {
+                    thread.unreadCount += data.unreadCount.increment;
+                  }
+                  if (data.hasAttachments !== undefined) {
+                    thread.hasAttachments =
+                      thread.hasAttachments || data.hasAttachments;
+                  }
+                  if (data.lastMessageAt)
+                    thread.lastMessageAt = data.lastMessageAt;
+                  if (data.snippet) thread.snippet = data.snippet;
+                  if (data.externalThreadId)
+                    thread.externalThreadId = data.externalThreadId;
+                  return Promise.resolve(thread);
+                }
+                return Promise.reject(
+                  new Error(`Thread not found: ${where.id}`),
+                );
+              },
+            ),
+          },
+          emailMessage: {
+            findFirst: jest.fn(
+              ({
+                where,
+                orderBy,
+              }: {
+                where: Record<string, unknown>;
+                orderBy?: { createdAt?: string };
+              }) => {
+                const matches = dbMessages.filter((item) => {
+                  for (const [key, val] of Object.entries(where)) {
+                    if (
+                      key === 'internetMessageId' &&
+                      val &&
+                      typeof val === 'object' &&
+                      'in' in val &&
+                      Array.isArray((val as { in?: unknown }).in)
+                    ) {
+                      if (
+                        !(val as { in: unknown[] }).in.includes(
+                          item.internetMessageId,
+                        )
+                      )
+                        return false;
+                      continue;
+                    }
+                    if (item[key] !== val) return false;
+                  }
+                  return true;
+                });
+                if (orderBy?.createdAt === 'desc') {
+                  matches.sort(
+                    (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+                  );
+                }
+                return Promise.resolve(matches[0] || null);
+              },
+            ),
 
-          create: jest.fn(async ({ data }: any) => {
-            const newMsg = {
-              id: `msg-${dbMessages.length + 1}`,
-              ...data,
-              createdAt: new Date(),
-              updatedAt: new Date(),
-            };
-            dbMessages.push(newMsg);
-            return newMsg;
-          }),
-        },
-        emailAttachment: {
-          create: jest.fn(async ({ data }: any) => {
-            dbAttachments.push(data);
-            return data;
-          }),
-        },
-        timelineEvent: {
-          create: jest.fn(async ({ data }: any) => {
-            const event = {
-              id: `event-${dbTimelineEvents.length + 1}`,
-              ...data,
-              createdAt: new Date(),
-            };
-            dbTimelineEvents.push(event);
-            return event;
-          }),
-        },
-      };
-      return fn(tx);
-    }),
+            create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
+              const newMsg = {
+                id: `msg-${dbMessages.length + 1}`,
+                ...data,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              };
+              dbMessages.push(newMsg);
+              return Promise.resolve(newMsg);
+            }),
+          },
+          emailAttachment: {
+            create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
+              dbAttachments.push(data);
+              return Promise.resolve(data);
+            }),
+          },
+          timelineEvent: {
+            create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
+              const event = {
+                id: `event-${dbTimelineEvents.length + 1}`,
+                ...data,
+                createdAt: new Date(),
+              };
+              dbTimelineEvents.push(event);
+              return Promise.resolve(event);
+            }),
+          },
+        };
+        return fn(tx);
+      },
+    ),
   };
 
   beforeEach(async () => {
@@ -192,13 +268,14 @@ describe('InboundEmailService Suite', () => {
     dbTimelineEvents = [];
     mockFetchedMessages = [];
 
+    mockImapConnect = jest.fn().mockResolvedValue(undefined);
     mockImapClient = {
-      connect: jest.fn().mockResolvedValue(undefined),
+      connect: mockImapConnect,
       logout: jest.fn().mockResolvedValue(undefined),
       close: jest.fn().mockResolvedValue(undefined),
       fetchMessages: jest
         .fn()
-        .mockImplementation(async () => mockFetchedMessages),
+        .mockImplementation(() => Promise.resolve(mockFetchedMessages)),
     };
 
     const mockImapFactory = {
@@ -333,7 +410,7 @@ describe('InboundEmailService Suite', () => {
     expect(dbTimelineEvents[0].tenantId).toBe(TENANT_1);
 
     // 4. Cursor advanced to UID 101
-    const account = dbAccounts.find((a) => a.id === ACCOUNT_ID);
+    const account = dbAccounts.find((a) => a.id === ACCOUNT_ID)!;
     expect(account.syncStatus).toBe(EmailSyncStatus.SUCCESS);
     expect(account.syncCursor).toContain('"lastUid":101');
     expect(account.lastSyncedAt).toBeDefined();
@@ -448,7 +525,7 @@ describe('InboundEmailService Suite', () => {
     expect(replyMsg?.threadId).toBe('thread-existing-1');
 
     // Thread counters incremented
-    const thread = dbThreads.find((t) => t.id === 'thread-existing-1');
+    const thread = dbThreads.find((t) => t.id === 'thread-existing-1')!;
     expect(thread.messageCount).toBe(2);
     expect(thread.unreadCount).toBe(1);
   });
@@ -586,7 +663,7 @@ describe('InboundEmailService Suite', () => {
 
     const msg = dbMessages.find(
       (m) => m.internetMessageId === '<xss-injection-123@evil.com>',
-    );
+    )!;
     expect(msg).toBeDefined();
     expect(msg.bodyHtml).not.toContain('<script');
     expect(msg.bodyHtml).not.toContain('onerror=');
@@ -609,7 +686,7 @@ describe('InboundEmailService Suite', () => {
 
     mockFetchedMessages = [
       { uid: 501, seq: 1, source: Buffer.from(validMime) },
-      { uid: 502, seq: 2, source: null as any }, // Trigger intentional failure on message 502
+      { uid: 502, seq: 2, source: null as unknown as Buffer }, // Trigger intentional failure on message 502
     ];
 
     await expect(
@@ -621,7 +698,7 @@ describe('InboundEmailService Suite', () => {
       ),
     ).rejects.toThrow();
 
-    const account = dbAccounts.find((a) => a.id === ACCOUNT_ID);
+    const account = dbAccounts.find((a) => a.id === ACCOUNT_ID)!;
     // Cursor MUST have advanced only to 501, NEVER 502!
     expect(account.syncCursor).toContain('"lastUid":501');
     expect(account.syncStatus).toBe(EmailSyncStatus.ERROR);
@@ -646,7 +723,7 @@ describe('InboundEmailService Suite', () => {
       ),
     ).rejects.toThrow(/IMAP connection failure \(AUTH_FAILED\)/);
 
-    const account = dbAccounts.find((a) => a.id === ACCOUNT_ID);
+    const account = dbAccounts.find((a) => a.id === ACCOUNT_ID)!;
     expect(account.syncStatus).toBe(EmailSyncStatus.AUTH_FAILED);
     // Password must be redacted!
     expect(account.lastError).not.toContain('SuperSecretP@ss123');
@@ -675,7 +752,7 @@ describe('InboundEmailService Suite', () => {
       ),
     ).rejects.toThrow(/Connection refused/);
 
-    expect(mockImapClient.connect).not.toHaveBeenCalled();
+    expect(mockImapConnect).not.toHaveBeenCalled();
   });
 
   it('10. Tenant Isolation: cross-tenant access is rejected without processing', async () => {
@@ -690,6 +767,6 @@ describe('InboundEmailService Suite', () => {
     expect(result.success).toBe(false);
     expect(result.skipped).toBe(true);
     expect(result.reason).toBe('Account not found');
-    expect(mockImapClient.connect).not.toHaveBeenCalled();
+    expect(mockImapConnect).not.toHaveBeenCalled();
   });
 });

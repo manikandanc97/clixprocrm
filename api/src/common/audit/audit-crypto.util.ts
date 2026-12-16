@@ -7,7 +7,7 @@ export interface AuditLogSealInput {
   targetUserId: string | null;
   action: string;
   module: string | null;
-  details: any;
+  details: unknown;
   ipAddress: string | null;
   userAgent: string | null;
   createdAt: Date | string;
@@ -37,16 +37,17 @@ export function getAuditHmacSecret(): string {
 /**
  * Recursively sorts all keys in an object to produce deterministic JSON.
  */
-export function sortObjectKeys(obj: any): any {
+export function sortObjectKeys(obj: unknown): unknown {
   if (obj === null || typeof obj !== 'object') {
     return obj;
   }
   if (Array.isArray(obj)) {
     return obj.map(sortObjectKeys);
   }
-  const sorted: Record<string, any> = {};
-  for (const key of Object.keys(obj).sort()) {
-    sorted[key] = sortObjectKeys(obj[key]);
+  const record = obj as Record<string, unknown>;
+  const sorted: Record<string, unknown> = {};
+  for (const key of Object.keys(record).sort()) {
+    sorted[key] = sortObjectKeys(record[key]);
   }
   return sorted;
 }

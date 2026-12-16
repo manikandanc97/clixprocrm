@@ -4,6 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { AuditLoggerService } from '../../common/audit/audit-logger.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SecurityIncidentsService } from './security-incidents.service';
@@ -58,7 +59,7 @@ export class SecurityAlertsService {
 
     // Deduplication check: check if an identical OPEN alert exists within the last 1 hour
     const oneHourAgo = new Date(Date.now() - 3600000);
-    const existing = await (this.prisma as any).securityAlert.findFirst({
+    const existing = await this.prisma.securityAlert.findFirst({
       where: {
         alertType: dto.alertType,
         status: { in: ['OPEN', 'ACKNOWLEDGED'] },
@@ -78,7 +79,7 @@ export class SecurityAlertsService {
     // Clean metadata: strictly eliminate any sensitive fields
     const safeMetadata = this.sanitizeMetadata(dto.metadata);
 
-    const alert = await (this.prisma as any).securityAlert.create({
+    const alert = await this.prisma.securityAlert.create({
       data: {
         alertType: dto.alertType,
         severity: dto.severity || 'MEDIUM',
@@ -89,7 +90,7 @@ export class SecurityAlertsService {
         sourceEventId: dto.sourceEventId || null,
         detectedAt: new Date(),
         status: 'OPEN',
-        metadata: safeMetadata,
+        metadata: safeMetadata as Prisma.InputJsonValue,
       },
     });
 
@@ -103,7 +104,9 @@ export class SecurityAlertsService {
       details: {
         alertId: alert.id,
         alertType: alert.alertType,
-        severity: alert.severity,
+        severity: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(alert.severity)
+          ? alert.severity
+          : 'MEDIUM',
         title: alert.title,
       },
     });
@@ -122,7 +125,7 @@ export class SecurityAlertsService {
     const limit = Math.min(50, Math.max(1, Number(params.limit) || 20));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.SecurityAlertWhereInput = {};
     if (params.status && params.status !== 'ALL') {
       where.status = params.status;
     }
@@ -142,8 +145,8 @@ export class SecurityAlertsService {
     }
 
     const [total, alerts] = await Promise.all([
-      (this.prisma as any).securityAlert.count({ where }),
-      (this.prisma as any).securityAlert.findMany({
+      this.prisma.securityAlert.count({ where }),
+      this.prisma.securityAlert.findMany({
         where,
         orderBy: { detectedAt: 'desc' },
         skip,
@@ -166,7 +169,7 @@ export class SecurityAlertsService {
    * Retrieves single alert by ID.
    */
   async getAlertById(id: string) {
-    const alert = await (this.prisma as any).securityAlert.findUnique({
+    const alert = await this.prisma.securityAlert.findUnique({
       where: { id },
     });
     if (!alert) {
@@ -186,7 +189,7 @@ export class SecurityAlertsService {
       );
     }
 
-    const updated = await (this.prisma as any).securityAlert.update({
+    const updated = await this.prisma.securityAlert.update({
       where: { id },
       data: { status: 'ACKNOWLEDGED' },
     });
@@ -214,7 +217,7 @@ export class SecurityAlertsService {
     const existing = await this.getAlertById(id);
 
     const now = new Date();
-    const updated = await (this.prisma as any).securityAlert.update({
+    const updated = await this.prisma.securityAlert.update({
       where: { id },
       data: {
         status: 'RESOLVED',
@@ -222,8 +225,9 @@ export class SecurityAlertsService {
         resolvedBy: actorId,
         metadata: {
           ...(typeof existing.metadata === 'object' &&
-          existing.metadata !== null
-            ? existing.metadata
+          existing.metadata !== null &&
+          !Array.isArray(existing.metadata)
+            ? (existing.metadata as Record<string, unknown>)
             : {}),
           resolutionNotes: notes || 'Resolved by Super Admin',
         },
@@ -257,7 +261,11 @@ export class SecurityAlertsService {
       {
         title: `[Escalated] ${alert.title}`,
         description: `Escalated from Security Alert (${alert.alertType}): ${alert.description}`,
-        severity: alert.severity,
+        severity: (['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(
+          alert.severity,
+        )
+          ? alert.severity
+          : 'MEDIUM') as AlertSeverity,
         incidentType: alert.alertType,
         tenantId: alert.organizationId || null,
         affectedUserId: alert.userId || null,
@@ -266,13 +274,15 @@ export class SecurityAlertsService {
     );
 
     // Update alert status to ACKNOWLEDGED if OPEN and record escalated incident ID
-    await (this.prisma as any).securityAlert.update({
+    await this.prisma.securityAlert.update({
       where: { id: alertId },
       data: {
         status: 'ACKNOWLEDGED',
         metadata: {
-          ...(typeof alert.metadata === 'object' && alert.metadata !== null
-            ? alert.metadata
+          ...(typeof alert.metadata === 'object' &&
+          alert.metadata !== null &&
+          !Array.isArray(alert.metadata)
+            ? (alert.metadata as Record<string, unknown>)
             : {}),
           escalatedIncidentId: incident.id,
           escalatedIncidentNumber: incident.incidentNumber,
@@ -287,11 +297,32 @@ export class SecurityAlertsService {
     };
   }
 
+  private asDetailRecord(details: Prisma.JsonValue): Record<string, unknown> {
+    if (
+      typeof details === 'object' &&
+      details !== null &&
+      !Array.isArray(details)
+    ) {
+      return details;
+    }
+    return {};
+  }
+
+  private asDetailStr(
+    details: Prisma.JsonValue,
+    key: string,
+  ): string | undefined {
+    const val = this.asDetailRecord(details)[key];
+    return typeof val === 'string' && val.length > 0 ? val : undefined;
+  }
+
   /**
    * Runs an automated detection pass over live audit logs and application state.
    */
   async runDetectionPass(actorId: string = 'SYSTEM') {
-    const newAlerts: any[] = [];
+    const newAlerts: Array<
+      Awaited<ReturnType<typeof this.prisma.securityAlert.create>>
+    > = [];
     const windowStart = new Date(Date.now() - 3600000 * 24); // Past 24 hours
 
     // 1. Detection A: Failed Login Spike (>= 5 failed logins within 15 min for same email / IP)
@@ -314,9 +345,13 @@ export class SecurityAlertsService {
       });
 
       // Group by IP address or target email
-      const failedByIp = new Map<string, { count: number; events: any[] }>();
+      const failedByIp = new Map<
+        string,
+        { count: number; events: typeof failedLogins }
+      >();
       for (const log of failedLogins) {
-        const key = log.ipAddress || (log.details as any)?.email || 'unknown';
+        const key =
+          log.ipAddress || this.asDetailStr(log.details, 'email') || 'unknown';
         if (!failedByIp.has(key)) {
           failedByIp.set(key, { count: 0, events: [] });
         }
@@ -346,9 +381,9 @@ export class SecurityAlertsService {
           if (alert) newAlerts.push(alert);
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Detection failed login spike error: ${err?.message || err}`,
+        `Detection failed login spike error: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -364,25 +399,36 @@ export class SecurityAlertsService {
       });
 
       for (const lock of lockEvents) {
+        const lockDetails = this.asDetailRecord(lock.details);
+        const targetEmail =
+          this.asDetailStr(lock.details, 'targetEmail') ||
+          lock.targetUserId ||
+          'User';
+        const lockedBy = this.asDetailStr(lock.details, 'lockedBy') || 'Admin';
+        const reason =
+          this.asDetailStr(lock.details, 'reason') ||
+          'Security policy enforcement';
         const alert = await this.createAlert(
           {
             alertType: 'ACCOUNT_LOCKED',
             severity: 'HIGH',
-            title: `User Account Locked: ${(lock.details as any)?.targetEmail || lock.targetUserId || 'User'}`,
-            description: `Account was locked by ${(lock.details as any)?.lockedBy || 'Admin'}. Reason: ${(lock.details as any)?.reason || 'Security policy enforcement'}`,
+            title: `User Account Locked: ${targetEmail}`,
+            description: `Account was locked by ${lockedBy}. Reason: ${reason}`,
             userId: lock.targetUserId,
             sourceEventId: lock.id,
             metadata: {
               lockedUserId: lock.targetUserId,
-              reason: (lock.details as any)?.reason,
+              reason: lockDetails.reason,
             },
           },
           actorId,
         );
         if (alert) newAlerts.push(alert);
       }
-    } catch (err: any) {
-      this.logger.warn(`Detection account lock error: ${err?.message || err}`);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Detection account lock error: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     // 3. Detection C: Suspicious Session Activity / Emergency Revocations
@@ -402,29 +448,39 @@ export class SecurityAlertsService {
       });
 
       for (const rev of revokeEvents) {
+        const revDetails = this.asDetailRecord(rev.details);
+        const targetLabel =
+          this.asDetailStr(rev.details, 'targetEmail') ||
+          rev.targetUserId ||
+          rev.userId ||
+          'user';
+        const revokedSessionCount =
+          typeof revDetails.revokedSessionCount === 'number' ||
+          typeof revDetails.revokedSessionCount === 'string'
+            ? String(revDetails.revokedSessionCount)
+            : '';
         const alert = await this.createAlert(
           {
             alertType: 'SUSPICIOUS_SESSION_ACTIVITY',
             severity: 'MEDIUM',
-            title: `Session Termination Spike for ${(rev.details as any)?.targetEmail || rev.targetUserId || rev.userId}`,
-            description: `Emergency session revocation performed for user. ${(rev.details as any)?.revokedSessionCount || ''} session(s) invalidated.`,
+            title: `Session Termination Spike for ${targetLabel}`,
+            description: `Emergency session revocation performed for user. ${revokedSessionCount} session(s) invalidated.`,
             userId: rev.targetUserId || rev.userId,
             organizationId: rev.tenantId,
             sourceEventId: rev.id,
             metadata: {
               revokedCount:
-                (rev.details as any)?.revokedSessionCount ||
-                (rev.details as any)?.revokedCount,
-              reason: (rev.details as any)?.reason,
+                revDetails.revokedSessionCount ?? revDetails.revokedCount,
+              reason: revDetails.reason,
             },
           },
           actorId,
         );
         if (alert) newAlerts.push(alert);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Detection session activity error: ${err?.message || err}`,
+        `Detection session activity error: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -455,15 +511,15 @@ export class SecurityAlertsService {
             userId: priv.targetUserId || priv.userId,
             organizationId: priv.tenantId,
             sourceEventId: priv.id,
-            metadata: priv.details as any,
+            metadata: this.asDetailRecord(priv.details),
           },
           actorId,
         );
         if (alert) newAlerts.push(alert);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Detection privilege change error: ${err?.message || err}`,
+        `Detection privilege change error: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -493,19 +549,19 @@ export class SecurityAlertsService {
                 ? 'CRITICAL'
                 : 'HIGH',
             title: `Sensitive Action Executed: ${sens.action}`,
-            description: `Security control action ${sens.action} executed. Details: ${(sens.details as any)?.reason || 'Emergency administrative operation'}`,
+            description: `Security control action ${sens.action} executed. Details: ${this.asDetailStr(sens.details, 'reason') || 'Emergency administrative operation'}`,
             organizationId: sens.tenantId,
             userId: sens.targetUserId || sens.userId,
             sourceEventId: sens.id,
-            metadata: sens.details as any,
+            metadata: this.asDetailRecord(sens.details),
           },
           actorId,
         );
         if (alert) newAlerts.push(alert);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Detection sensitive actions error: ${err?.message || err}`,
+        `Detection sensitive actions error: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -538,7 +594,7 @@ export class SecurityAlertsService {
       'cvv',
     ];
 
-    const clean: Record<string, any> = {};
+    const clean: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(metadata)) {
       const lowerKey = key.toLowerCase();
       if (!forbiddenKeys.some((f) => lowerKey.includes(f))) {

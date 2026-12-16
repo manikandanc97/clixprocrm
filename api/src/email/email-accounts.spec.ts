@@ -17,10 +17,19 @@ import { EmailAccountsService } from './services/email-accounts.service';
 describe('EmailAccountsService & Security Tests', () => {
   let service: EmailAccountsService;
   let encService: EncryptionService;
-  let verifierService: ConnectionVerifierService;
 
   // In-memory mock database store for EmailAccount table
-  let emailAccountsDb: any[] = [];
+  let emailAccountsDb: Array<
+    Record<string, unknown> & {
+      id: string;
+      tenantId?: string;
+      emailHash?: string;
+      deletedAt?: Date | null;
+      encryptedSmtpPass?: string | null;
+      encryptedImapPass?: string | null;
+      encryptedOauthAccess?: string | null;
+    }
+  > = [];
 
   const TEST_KEY =
     'a1b2c3d4e5f67890123456789abcdef0a1b2c3d4e5f67890123456789abcdef0';
@@ -30,100 +39,138 @@ describe('EmailAccountsService & Security Tests', () => {
   const USER_2 = 'user-uuid-bbbb';
 
   const mockPrismaService = {
-    withTenantContext: jest.fn(async (ctx, fn) => {
-      const tx = {
-        tenantUser: {
-          findFirst: jest.fn(async ({ where }: any) => {
-            const memberships = [
-              { tenantId: TENANT_A, userId: USER_1 },
-              { tenantId: TENANT_A, userId: USER_2 },
-              { tenantId: TENANT_B, userId: 'tenant-b-user' },
-            ];
-            return memberships.some(
-              (membership) =>
-                membership.tenantId === where.tenantId &&
-                membership.userId === where.userId,
-            )
-              ? { id: 'membership-id' }
-              : null;
-          }),
-        },
-        emailAccount: {
-          findFirst: jest.fn(async ({ where }: any) => {
-            return (
-              emailAccountsDb.find((item) => {
-                for (const [key, val] of Object.entries(where)) {
-                  if (
-                    key === 'deletedAt' &&
-                    val === null &&
-                    item.deletedAt !== null
+    withTenantContext: jest.fn(
+      (_ctx: unknown, fn: (tx: unknown) => Promise<unknown>) => {
+        const tx = {
+          tenantUser: {
+            findFirst: jest.fn(
+              ({
+                where,
+              }: {
+                where: { tenantId?: string; userId?: string };
+              }) => {
+                const memberships = [
+                  { tenantId: TENANT_A, userId: USER_1 },
+                  { tenantId: TENANT_A, userId: USER_2 },
+                  { tenantId: TENANT_B, userId: 'tenant-b-user' },
+                ];
+                return Promise.resolve(
+                  memberships.some(
+                    (membership) =>
+                      membership.tenantId === where.tenantId &&
+                      membership.userId === where.userId,
                   )
-                    return false;
-                  if (item[key] !== val) return false;
-                }
-                return true;
-              }) || null
-            );
-          }),
-          findMany: jest.fn(async ({ where }: any) => {
-            return emailAccountsDb.filter((item) => {
-              if (where.tenantId && item.tenantId !== where.tenantId)
-                return false;
-              if (where.deletedAt === null && item.deletedAt !== null)
-                return false;
-              if (where.OR) {
-                const matchesOr = where.OR.some((cond: any) => {
-                  return Object.entries(cond).every(([k, v]) => item[k] === v);
-                });
-                if (!matchesOr) return false;
-              }
-              return true;
-            });
-          }),
-          create: jest.fn(async ({ data }: any) => {
-            // Enforce unique constraint [tenantId, emailHash]
-            const dup = emailAccountsDb.find(
-              (item) =>
-                item.tenantId === data.tenantId &&
-                item.emailHash === data.emailHash &&
-                !item.deletedAt,
-            );
-            if (dup) {
-              const err: any = new Error(
-                'Unique constraint failed on the fields: (`tenantId`,`emailHash`)',
+                    ? { id: 'membership-id' }
+                    : null,
+                );
+              },
+            ),
+          },
+          emailAccount: {
+            findFirst: jest.fn(
+              ({ where }: { where: Record<string, unknown> }) => {
+                return Promise.resolve(
+                  emailAccountsDb.find((item) => {
+                    for (const [key, val] of Object.entries(where)) {
+                      if (
+                        key === 'deletedAt' &&
+                        val === null &&
+                        item.deletedAt !== null
+                      )
+                        return false;
+                      if (item[key] !== val) return false;
+                    }
+                    return true;
+                  }) || null,
+                );
+              },
+            ),
+            findMany: jest.fn(
+              ({
+                where,
+              }: {
+                where: {
+                  tenantId?: string;
+                  deletedAt?: null;
+                  OR?: Array<Record<string, unknown>>;
+                };
+              }) => {
+                return Promise.resolve(
+                  emailAccountsDb.filter((item) => {
+                    if (where.tenantId && item.tenantId !== where.tenantId)
+                      return false;
+                    if (where.deletedAt === null && item.deletedAt !== null)
+                      return false;
+                    if (where.OR) {
+                      const matchesOr = where.OR.some((cond) => {
+                        return Object.entries(cond).every(
+                          ([k, v]) => item[k] === v,
+                        );
+                      });
+                      if (!matchesOr) return false;
+                    }
+                    return true;
+                  }),
+                );
+              },
+            ),
+            create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
+              // Enforce unique constraint [tenantId, emailHash]
+              const dup = emailAccountsDb.find(
+                (item) =>
+                  item.tenantId === data.tenantId &&
+                  item.emailHash === data.emailHash &&
+                  !item.deletedAt,
               );
-              err.code = 'P2002';
-              throw err;
-            }
-            const record = {
-              id: `acc-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-              createdAt: new Date(),
-              updatedAt: new Date(),
-              deletedAt: null,
-              syncStatus: EmailSyncStatus.IDLE,
-              lastSyncedAt: null,
-              lastError: null,
-              syncCursor: null,
-              ...data,
-            };
-            emailAccountsDb.push(record);
-            return record;
-          }),
-          update: jest.fn(async ({ where, data }: any) => {
-            const index = emailAccountsDb.findIndex((i) => i.id === where.id);
-            if (index === -1) throw new Error('Record not found');
-            const updated = {
-              ...emailAccountsDb[index],
-              ...data,
-              updatedAt: new Date(),
-            };
-            emailAccountsDb[index] = updated;
-            return updated;
-          }),
-        },
-      };
-      return fn(tx);
-    }),
+              if (dup) {
+                const err = new Error(
+                  'Unique constraint failed on the fields: (`tenantId`,`emailHash`)',
+                ) as Error & { code?: string };
+                err.code = 'P2002';
+                return Promise.reject(err);
+              }
+              const record = {
+                id: `acc-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+                deletedAt: null,
+                syncStatus: EmailSyncStatus.IDLE,
+                lastSyncedAt: null,
+                lastError: null,
+                syncCursor: null,
+                ...data,
+              };
+              emailAccountsDb.push(record);
+              return Promise.resolve(record);
+            }),
+            update: jest.fn(
+              ({
+                where,
+                data,
+              }: {
+                where: { id: string };
+                data: Record<string, unknown>;
+              }) => {
+                const index = emailAccountsDb.findIndex(
+                  (i) => i.id === where.id,
+                );
+                if (index === -1) {
+                  return Promise.reject(new Error('Record not found'));
+                }
+                const updated = {
+                  ...emailAccountsDb[index],
+                  ...data,
+                  updatedAt: new Date(),
+                };
+                emailAccountsDb[index] = updated;
+                return Promise.resolve(updated);
+              },
+            ),
+          },
+        };
+        return fn(tx);
+      },
+    ),
   };
 
   const mockVerifierService = {
@@ -156,9 +203,6 @@ describe('EmailAccountsService & Security Tests', () => {
 
     service = module.get<EmailAccountsService>(EmailAccountsService);
     encService = module.get<EncryptionService>(EncryptionService);
-    verifierService = module.get<ConnectionVerifierService>(
-      ConnectionVerifierService,
-    );
 
     encService.onModuleInit();
   });
@@ -189,7 +233,7 @@ describe('EmailAccountsService & Security Tests', () => {
     expect(result.id).toBeDefined();
 
     // Check underlying DB store
-    const stored = emailAccountsDb.find((item) => item.id === result.id);
+    const stored = emailAccountsDb.find((item) => item.id === result.id)!;
     expect(stored).toBeDefined();
     expect(stored.encryptedSmtpPass).toBeDefined();
     expect(stored.encryptedImapPass).toBeDefined();
@@ -215,7 +259,7 @@ describe('EmailAccountsService & Security Tests', () => {
 
     const result = await service.createAccount(TENANT_A, USER_1, false, dto);
 
-    const stored = emailAccountsDb.find((item) => item.id === result.id);
+    const stored = emailAccountsDb.find((item) => item.id === result.id)!;
     expect(stored).toBeDefined();
     expect(stored.email).toBe(rawEmail.trim());
 
@@ -234,21 +278,16 @@ describe('EmailAccountsService & Security Tests', () => {
       oauthRefresh: 'PlainOauthRefreshToken',
     };
 
-    const result: any = await service.createAccount(
-      TENANT_A,
-      USER_1,
-      false,
-      dto,
-    );
+    const result = await service.createAccount(TENANT_A, USER_1, false, dto);
 
-    expect(result.encryptedSmtpPass).toBeUndefined();
-    expect(result.encryptedImapPass).toBeUndefined();
-    expect(result.encryptedOauthAccess).toBeUndefined();
-    expect(result.encryptedOauthRefresh).toBeUndefined();
-    expect(result.smtpPass).toBeUndefined();
-    expect(result.imapPass).toBeUndefined();
-    expect(result.oauthAccess).toBeUndefined();
-    expect(result.oauthRefresh).toBeUndefined();
+    expect('encryptedSmtpPass' in result).toBe(false);
+    expect('encryptedImapPass' in result).toBe(false);
+    expect('encryptedOauthAccess' in result).toBe(false);
+    expect('encryptedOauthRefresh' in result).toBe(false);
+    expect('smtpPass' in result).toBe(false);
+    expect('imapPass' in result).toBe(false);
+    expect('oauthAccess' in result).toBe(false);
+    expect('oauthRefresh' in result).toBe(false);
 
     // Verification flags present
     expect(result.hasSmtpPass).toBe(true);
@@ -273,11 +312,11 @@ describe('EmailAccountsService & Security Tests', () => {
       created.id,
     );
 
-    for (const item of [...list, fetched] as any[]) {
-      expect(item.encryptedSmtpPass).toBeUndefined();
-      expect(item.encryptedImapPass).toBeUndefined();
-      expect(item.smtpPass).toBeUndefined();
-      expect(item.imapPass).toBeUndefined();
+    for (const item of [...list, fetched]) {
+      expect('encryptedSmtpPass' in item).toBe(false);
+      expect('encryptedImapPass' in item).toBe(false);
+      expect('smtpPass' in item).toBe(false);
+      expect('imapPass' in item).toBe(false);
       expect(item.hasSmtpPass).toBe(true);
       expect(item.hasImapPass).toBe(true);
     }
@@ -310,7 +349,7 @@ describe('EmailAccountsService & Security Tests', () => {
 
     expect(updatedResult.displayName).toBe('Renamed Account');
 
-    const stored = emailAccountsDb.find((item) => item.id === created.id);
+    const stored = emailAccountsDb.find((item) => item.id === created.id)!;
     const decrypted = encService.decrypt(stored.encryptedSmtpPass);
     expect(decrypted).toBe('UpdatedNewPassword999!');
   });
@@ -329,7 +368,7 @@ describe('EmailAccountsService & Security Tests', () => {
     );
     expect(delResult.success).toBe(true);
 
-    const stored = emailAccountsDb.find((item) => item.id === created.id);
+    const stored = emailAccountsDb.find((item) => item.id === created.id)!;
     expect(stored.deletedAt).toBeInstanceOf(Date);
     expect(stored.isActive).toBe(false);
 
@@ -480,7 +519,7 @@ describe('EmailAccountsService & Security Tests', () => {
     );
 
     // Verify DB still only has ciphertext
-    const stored = emailAccountsDb.find((item) => item.id === created.id);
+    const stored = emailAccountsDb.find((item) => item.id === created.id)!;
     expect(stored.encryptedSmtpPass).not.toBe('SecretVerifyPass');
     expect(stored.syncStatus).toBe(EmailSyncStatus.SUCCESS);
   });

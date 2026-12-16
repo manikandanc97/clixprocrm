@@ -16,8 +16,20 @@ import { SecurityOperationsService } from '../services/security-operations.servi
 describe('PlatformQueueOperations (Phase 2.1.8)', () => {
   let controller: PlatformSecurityOperationsController;
   let secOpsService: SecurityOperationsService;
-  let mockQueueMetricsService: any;
-  let mockPrisma: any;
+  let mockQueueMetricsService: {
+    getAggregateMetrics: jest.Mock;
+    getSingleQueueMetrics: jest.Mock;
+    getDeadLetterJobs: jest.Mock;
+    retryDeadLetterJob: jest.Mock;
+    cleanDeadLetterJobs: jest.Mock;
+  };
+  let mockPrisma: {
+    $queryRaw: jest.Mock;
+    user: { count: jest.Mock };
+    session: { count: jest.Mock };
+    auditLog: { count: jest.Mock; findMany: jest.Mock };
+    auditArchiveOutbox: { count: jest.Mock };
+  };
 
   beforeEach(async () => {
     mockQueueMetricsService = {

@@ -1,10 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { TenantContextService } from '../common/context/tenant-context.service';
 import { PrismaService } from './prisma.service';
 
 describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context Isolation', () => {
   let prismaService: PrismaService;
-  let executedSqlQueries: Array<{ sql: string; values: any[] }>;
+  let executedSqlQueries: Array<{ sql: string; values: unknown[] }>;
 
   beforeEach(() => {
     executedSqlQueries = [];
@@ -14,12 +15,12 @@ describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context I
     // Mock $transaction and $executeRaw
     jest
       .spyOn(prismaService, '$transaction')
-      .mockImplementation(async (callback: any) => {
+      .mockImplementation((callback: (tx: unknown) => Promise<unknown>) => {
         const mockTx = {
           $executeRaw: jest
             .fn()
             .mockImplementation(
-              (strings: TemplateStringsArray, ...values: any[]) => {
+              (strings: TemplateStringsArray, ...values: unknown[]) => {
                 executedSqlQueries.push({
                   sql: strings.join('?'),
                   values,
@@ -38,9 +39,7 @@ describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context I
 
       const result = await prismaService.withTenantContext(
         { tenantId: tenantA, isSuperAdmin: false },
-        async (tx) => {
-          return { status: 'success', tenant: tenantA };
-        },
+        () => Promise.resolve({ status: 'success', tenant: tenantA }),
       );
 
       expect(result.status).toBe('success');
@@ -60,11 +59,8 @@ describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context I
     });
 
     it('propagates Super Admin bypass context only when explicitly authorized', async () => {
-      await prismaService.withTenantContext(
-        { isSuperAdmin: true },
-        async (tx) => {
-          return { role: 'SUPER_ADMIN' };
-        },
+      await prismaService.withTenantContext({ isSuperAdmin: true }, () =>
+        Promise.resolve({ role: 'SUPER_ADMIN' }),
       );
 
       expect(executedSqlQueries).toHaveLength(1);
@@ -79,17 +75,17 @@ describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context I
           userId: 'user-als-456',
           isSuperAdmin: false,
         }),
-      } as any;
+      } as unknown as TenantContextService;
 
       const prismaWithAls = new PrismaService(mockTenantContextService);
       jest
         .spyOn(prismaWithAls, '$transaction')
-        .mockImplementation(async (callback: any) => {
+        .mockImplementation((callback: (tx: unknown) => Promise<unknown>) => {
           const mockTx = {
             $executeRaw: jest
               .fn()
               .mockImplementation(
-                (strings: TemplateStringsArray, ...values: any[]) => {
+                (strings: TemplateStringsArray, ...values: unknown[]) => {
                   executedSqlQueries.push({
                     sql: strings.join('?'),
                     values,
@@ -101,9 +97,9 @@ describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context I
           return callback(mockTx);
         });
 
-      const res = await prismaWithAls.withCurrentTenantContext(async (tx) => {
-        return 'ALS_QUERY_SUCCESS';
-      });
+      const res = await prismaWithAls.withCurrentTenantContext(() =>
+        Promise.resolve('ALS_QUERY_SUCCESS'),
+      );
 
       expect(res).toBe('ALS_QUERY_SUCCESS');
       expect(executedSqlQueries[0].values).toContain('tenant-als-123');
@@ -114,11 +110,11 @@ describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context I
     it('withCurrentTenantContext throws explicit error when context is missing', async () => {
       const mockTenantContextService = {
         getContext: jest.fn().mockReturnValue(undefined),
-      } as any;
+      } as unknown as TenantContextService;
 
       const prismaWithAls = new PrismaService(mockTenantContextService);
       await expect(
-        prismaWithAls.withCurrentTenantContext(async () => 'FAIL'),
+        prismaWithAls.withCurrentTenantContext(() => Promise.resolve('FAIL')),
       ).rejects.toThrow('Tenant context missing');
     });
   });
@@ -128,15 +124,13 @@ describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context I
       const tenantA = 'tenant-aaaa';
       const tenantB = 'tenant-bbbb';
 
-      await prismaService.withTenantContext(
-        { tenantId: tenantA },
-        async () => 'A_DONE',
+      await prismaService.withTenantContext({ tenantId: tenantA }, () =>
+        Promise.resolve('A_DONE'),
       );
       const queriesAfterA = [...executedSqlQueries];
 
-      await prismaService.withTenantContext(
-        { tenantId: tenantB },
-        async () => 'B_DONE',
+      await prismaService.withTenantContext({ tenantId: tenantB }, () =>
+        Promise.resolve('B_DONE'),
       );
       const queriesAfterB = [...executedSqlQueries];
 
@@ -153,13 +147,11 @@ describe('PostgreSQL Row-Level Security (RLS) - Stage 1 Architecture & Context I
       const tenant2 = 'tenant-concurrent-2';
 
       const [res1, res2] = await Promise.all([
-        prismaService.withTenantContext(
-          { tenantId: tenant1 },
-          async () => `RES_${tenant1}`,
+        prismaService.withTenantContext({ tenantId: tenant1 }, () =>
+          Promise.resolve(`RES_${tenant1}`),
         ),
-        prismaService.withTenantContext(
-          { tenantId: tenant2 },
-          async () => `RES_${tenant2}`,
+        prismaService.withTenantContext({ tenantId: tenant2 }, () =>
+          Promise.resolve(`RES_${tenant2}`),
         ),
       ]);
 

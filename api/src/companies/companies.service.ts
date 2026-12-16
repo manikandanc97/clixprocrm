@@ -124,12 +124,14 @@ export class CompaniesService {
     data: Partial<CreateCompanyDto>,
   ) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
-      const updateData: any = {};
+      const updateData: Prisma.CompanyUpdateInput = {};
       if (data.name !== undefined) {
         const { encrypted: encName, hash: nameHash } = this.enc.encryptWithHash(
           data.name,
         );
-        updateData.name = encName;
+        if (encName !== null) {
+          updateData.name = encName;
+        }
         updateData.nameHash = nameHash;
       }
       if (data.email !== undefined)
@@ -227,7 +229,7 @@ export class CompaniesService {
       });
 
       // Fill in any missing metadata
-      const updates: any = {};
+      const updates: Prisma.CompanyUpdateInput = {};
       if (!primary.industry && secondary.industry)
         updates.industry = secondary.industry;
       if (!primary.website && secondary.website)

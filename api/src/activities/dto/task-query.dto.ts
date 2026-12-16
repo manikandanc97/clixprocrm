@@ -3,12 +3,24 @@ import { IsArray, IsIn, IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class TaskQueryDto {
   @IsOptional()
-  @Transform(({ value }) => parseInt(value))
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string'
+      ? parseInt(value, 10)
+      : typeof value === 'number'
+        ? value
+        : undefined,
+  )
   @IsNumber()
   page?: number;
 
   @IsOptional()
-  @Transform(({ value }) => parseInt(value))
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string'
+      ? parseInt(value, 10)
+      : typeof value === 'number'
+        ? value
+        : undefined,
+  )
   @IsNumber()
   limit?: number;
 

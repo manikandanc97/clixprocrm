@@ -1,8 +1,10 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { RequestWithContext } from '../types/request.types';
 import {
   REQUIRE_PLAN_FEATURE_KEY,
   REQUIRE_PLAN_LIMIT_KEY,
+  RequirePlanLimit,
 } from './plan-feature.decorator';
 import { SubscriptionEntitlementService } from './subscription-entitlement.service';
 
@@ -23,7 +25,7 @@ export class PlanFeatureGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<RequestWithContext>();
     const tenantId = request.tenantId;
 
     // Super Admin bypasses tenant-level feature gating
@@ -44,16 +46,15 @@ export class PlanLimitGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const limitKey = this.reflector.getAllAndOverride<any>(
-      REQUIRE_PLAN_LIMIT_KEY,
-      [context.getHandler(), context.getClass()],
-    );
+    const limitKey = this.reflector.getAllAndOverride<
+      Parameters<typeof RequirePlanLimit>[0]
+    >(REQUIRE_PLAN_LIMIT_KEY, [context.getHandler(), context.getClass()]);
 
     if (!limitKey) {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<RequestWithContext>();
     const tenantId = request.tenantId;
 
     if (request.isSuperAdmin || !tenantId) {

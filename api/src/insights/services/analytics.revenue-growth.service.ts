@@ -41,7 +41,7 @@ export class AnalyticsRevenueGrowthService {
         );
         groupBy = 'day';
         break;
-      case 'Quarter':
+      case 'Quarter': {
         const currentQuarter = Math.floor(now.getMonth() / 3);
         startDate = new Date(now.getFullYear(), currentQuarter * 3, 1);
         previousStartDate = new Date(
@@ -60,6 +60,7 @@ export class AnalyticsRevenueGrowthService {
         );
         groupBy = 'month';
         break;
+      }
       case 'Year':
       default:
         startDate = new Date(now.getFullYear(), 0, 1);
@@ -198,7 +199,10 @@ export class AnalyticsRevenueGrowthService {
         const days = Math.round(
           (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
         );
-        const dayMap = new Map();
+        const dayMap = new Map<
+          string,
+          { name: string; value: number; deals: number }
+        >();
 
         for (let i = 0; i <= days; i++) {
           const d = new Date(startDate);
@@ -212,8 +216,8 @@ export class AnalyticsRevenueGrowthService {
 
         currentWonLeads.forEach((lead) => {
           const d = new Date(lead.updatedAt).toDateString();
-          if (dayMap.has(d)) {
-            const entry = dayMap.get(d);
+          const entry = dayMap.get(d);
+          if (entry) {
             entry.value += toNumber(lead.value);
             entry.deals += 1;
           }

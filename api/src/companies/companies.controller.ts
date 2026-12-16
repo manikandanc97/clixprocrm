@@ -15,6 +15,10 @@ import { RolesGuard } from '../auth/roles.guard';
 import { SupabaseAuthGuard } from '../auth/supabase.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
+import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../common/types/request.types';
 import { CompaniesService } from './companies.service';
 import { CreateCompanyDto } from './dto/create-company.dto';
 
@@ -25,18 +29,26 @@ export class CompaniesController {
 
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async getCompanies(@Req() req: any, @Query() query: PaginationQueryDto) {
+  async getCompanies(
+    @Req() req: TenantRequest,
+    @Query() query: PaginationQueryDto,
+  ) {
+    assertTenantRequest(req);
     const data = await this.companiesService.getCompanies(req.tenantId, query);
     return { success: true, data };
   }
 
   @Post()
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async createCompany(@Req() req: any, @Body() body: CreateCompanyDto) {
+  async createCompany(
+    @Req() req: TenantRequest,
+    @Body() body: CreateCompanyDto,
+  ) {
+    assertTenantRequest(req);
     const data = await this.companiesService.createCompany(
       req.tenantId,
       body,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
     );
     return { success: true, data };
   }
@@ -44,10 +56,11 @@ export class CompaniesController {
   @Patch(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async updateCompany(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Body() body: Partial<CreateCompanyDto>,
   ) {
+    assertTenantRequest(req);
     const data = await this.companiesService.updateCompany(
       req.tenantId,
       id,
@@ -58,14 +71,19 @@ export class CompaniesController {
 
   @Delete(':id')
   @Roles('ADMIN', 'MANAGER')
-  async deleteCompany(@Req() req: any, @Param('id') id: string) {
+  async deleteCompany(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const data = await this.companiesService.deleteCompany(req.tenantId, id);
     return { success: true, data };
   }
 
   @Post('bulk')
   @Roles('ADMIN', 'MANAGER')
-  async bulkDeleteCompanies(@Req() req: any, @Body() body: { ids: string[] }) {
+  async bulkDeleteCompanies(
+    @Req() req: TenantRequest,
+    @Body() body: { ids: string[] },
+  ) {
+    assertTenantRequest(req);
     const data = await this.companiesService.bulkDeleteCompanies(
       req.tenantId,
       body.ids || [],
@@ -76,9 +94,10 @@ export class CompaniesController {
   @Post('reassign-industry')
   @Roles('ADMIN', 'MANAGER')
   async reassignIndustry(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Body() body: { oldIndustry: string; newIndustry: string },
   ) {
+    assertTenantRequest(req);
     const data = await this.companiesService.reassignIndustry(
       req.tenantId,
       body.oldIndustry,
@@ -90,9 +109,10 @@ export class CompaniesController {
   @Post('merge')
   @Roles('ADMIN', 'MANAGER')
   async mergeCompanies(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Body() body: { primaryId: string; secondaryId: string },
   ) {
+    assertTenantRequest(req);
     const data = await this.companiesService.mergeCompanies(
       req.tenantId,
       body.primaryId,

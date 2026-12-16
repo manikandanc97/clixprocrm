@@ -7,9 +7,23 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WebhookQueueProducer } from '../../queue/producers/webhook-queue.producer';
+import { getErrorMessage, getErrorStack } from '../types/error.types';
 import { BillingGatewayService } from './billing-gateway.service';
+
+interface WebhookRequest {
+  rawBody?: string | Buffer;
+  body?: unknown;
+  url?: string;
+}
+
+interface WebhookReplyLike {
+  status?: (code: number) => WebhookReplyLike;
+  send?: (body: unknown) => unknown;
+  json?: (body: unknown) => unknown;
+}
 
 @Controller([
   'webhooks/razorpay',
@@ -29,13 +43,18 @@ export class BillingWebhookController {
 
   @Post()
   async handleWebhook(
-    @Req() req: any,
-    @Res() res: any,
+    @Req() req: WebhookRequest,
+    @Res() res: FastifyReply | WebhookReplyLike,
     @Headers('x-razorpay-signature') razorpaySignature?: string,
     @Headers('stripe-signature') stripeSignature?: string,
   ) {
-    const sendResponse = (statusCode: number, data: any) => {
-      const responseObj = res.status ? res.status(statusCode) : res;
+    const sendResponse = (
+      statusCode: number,
+      data: Record<string, unknown>,
+    ): unknown => {
+      const reply = res as WebhookReplyLike;
+      const responseObj =
+        typeof reply.status === 'function' ? reply.status(statusCode) : reply;
       if (typeof responseObj.send === 'function') {
         return responseObj.send(data);
       }
@@ -46,8 +65,13 @@ export class BillingWebhookController {
     };
 
     const rawBody =
-      req.rawBody ||
-      (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
+      typeof req.rawBody === 'string'
+        ? req.rawBody
+        : Buffer.isBuffer(req.rawBody)
+          ? req.rawBody.toString('utf8')
+          : typeof req.body === 'string'
+            ? req.body
+            : JSON.stringify(req.body ?? {});
     const signature = razorpaySignature || stripeSignature || '';
     const providerHint = stripeSignature ? 'STRIPE' : 'RAZORPAY';
 
@@ -76,19 +100,16 @@ export class BillingWebhookController {
         });
       }
 
-      let {
+      const {
         eventId,
         provider,
         eventType,
-        tenantId,
-        planId,
-        billingCycle,
-        seats,
         amount,
         currency,
         status,
         eventTimestamp,
       } = parsedEvent;
+      let { tenantId, planId, billingCycle, seats } = parsedEvent;
 
       this.logger.log(
         `[WEBHOOK PARSED] Event: ${eventType} (${eventId}) | Status: ${status} | TenantId: ${tenantId || 'unresolved'} | Plan: ${planId || 'n/a'}`,
@@ -134,7 +155,9 @@ export class BillingWebhookController {
         if (matchingSub) {
           tenantId = matchingSub.tenantId;
           planId = planId || matchingSub.planId;
-          billingCycle = billingCycle || (matchingSub.billingCycle as any);
+          billingCycle =
+            billingCycle ||
+            (matchingSub.billingCycle as 'monthly' | 'annual' | undefined);
           seats = seats || matchingSub.seats;
           this.logger.log(
             `[WEBHOOK TENANT RESOLVED] Resolved tenant '${tenantId}' via matching provider order/subscription.`,
@@ -184,10 +207,10 @@ export class BillingWebhookController {
         message: 'Webhook processed successfully.',
         eventId,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `[WEBHOOK PROCESSING ERROR]: ${err.message}`,
-        err.stack,
+        `[WEBHOOK PROCESSING ERROR]: ${getErrorMessage(err)}`,
+        getErrorStack(err),
       );
       return sendResponse(HttpStatus.INTERNAL_SERVER_ERROR, {
         success: false,

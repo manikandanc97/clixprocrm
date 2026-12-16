@@ -6,7 +6,7 @@ import {
   IMPORT_JOB_NAMES,
   LeadsBulkImportJobPayload,
 } from '../interfaces/import-jobs';
-import { QUEUE_NAMES } from '../queue.constants';
+import { QUEUE_NAMES, isBullQueueReady } from '../queue.constants';
 
 export const IMPORT_DEFAULT_JOB_OPTS = {
   attempts: 3,
@@ -32,7 +32,9 @@ export class ImportQueueProducer {
    * Helper to check if queue is available (e.g. during disconnected/testing environments).
    */
   public isQueueAvailable(): boolean {
-    return Boolean(this.importQueue);
+    return isBullQueueReady(
+      this.importQueue as unknown as { client?: { status?: string } },
+    );
   }
 
   /**

@@ -8,8 +8,17 @@ import { LeadsService } from './leads.service';
 
 describe('LeadsService Security - Attachment IDOR & Cross-Tenant Access Prevention', () => {
   let service: LeadsService;
-  let prismaMock: any;
-  let encryptionMock: any;
+  let prismaMock: {
+    lead: { findUnique: jest.Mock };
+    attachment: { create: jest.Mock; findMany: jest.Mock };
+    note: { create: jest.Mock; findMany: jest.Mock };
+    timelineEvent: { create: jest.Mock };
+    withTenantContext: jest.Mock;
+  };
+  let encryptionMock: {
+    encrypt: jest.Mock;
+    decrypt: jest.Mock;
+  };
 
   beforeEach(async () => {
     prismaMock = {
@@ -29,12 +38,15 @@ describe('LeadsService Security - Attachment IDOR & Cross-Tenant Access Preventi
       },
       withTenantContext: jest
         .fn()
-        .mockImplementation((ctx, cb) => cb(prismaMock)),
+        .mockImplementation(
+          (_ctx: unknown, cb: (tx: typeof prismaMock) => unknown) =>
+            cb(prismaMock),
+        ),
     };
 
     encryptionMock = {
-      encrypt: jest.fn((val) => val),
-      decrypt: jest.fn((val) => val),
+      encrypt: jest.fn((val: unknown) => val),
+      decrypt: jest.fn((val: unknown) => val),
     };
 
     const module: TestingModule = await Test.createTestingModule({

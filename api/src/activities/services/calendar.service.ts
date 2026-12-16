@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { AuthenticatedUser } from '../../auth/supabase-guard-cache.util';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -7,32 +9,36 @@ export class CalendarService {
 
   async getCalendarEvents(
     tenantId: string,
-    user: any,
+    user: AuthenticatedUser | { id?: string; sub?: string; role?: unknown },
     startParam: string,
     endParam: string,
   ) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const start = new Date(startParam);
       const end = new Date(endParam);
-      const userId = user.sub || user.id;
+      const userId = user.sub || user.id || '';
       const rawRole =
-        typeof user.role === 'object'
-          ? user.role?.name || ''
-          : String(user.role || '');
+        typeof user.role === 'object' && user.role !== null
+          ? typeof (user.role as { name?: unknown }).name === 'string'
+            ? (user.role as { name: string }).name
+            : ''
+          : typeof user.role === 'string'
+            ? user.role
+            : '';
       const userRole = rawRole.toUpperCase().replace(/[\s_]+/g, '');
 
-      const meetingWhere: any = {
+      const meetingWhere: Prisma.MeetingWhereInput = {
         tenantId,
         startTime: { gte: start },
         endTime: { lte: end },
       };
 
-      const taskWhere: any = {
+      const taskWhere: Prisma.TaskWhereInput = {
         tenantId,
         dueDate: { gte: start, lte: end },
       };
 
-      const leadWhere: any = {
+      const leadWhere: Prisma.LeadWhereInput = {
         tenantId,
         expectedCloseDate: { gte: start, lte: end },
       };
@@ -125,7 +131,7 @@ export class CalendarService {
 
       // Format all to a unified CalendarEvent structure
       const calendarEvents = [
-        ...meetings.map((m: any) => ({
+        ...meetings.map((m) => ({
           id: `meeting-${m.id}`,
           dbId: m.id,
           source: 'meeting',
@@ -141,7 +147,7 @@ export class CalendarService {
           assignedToId: m.assignedToId,
           relatedLead: m.lead,
         })),
-        ...tasks.map((t: any) => {
+        ...tasks.map((t) => {
           // Assume tasks are all-day events on their due date, or 1 hour if not specified
           const tStart = t.dueDate ? new Date(t.dueDate) : new Date();
           const tEnd = new Date(tStart);
@@ -164,7 +170,7 @@ export class CalendarService {
             relatedLead: null,
           };
         }),
-        ...leads.map((l: any) => {
+        ...leads.map((l) => {
           const lStart = l.expectedCloseDate
             ? new Date(l.expectedCloseDate)
             : new Date();

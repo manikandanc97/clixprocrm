@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   coalesceInFlight,
@@ -153,7 +154,7 @@ export class AuthorizationService {
         tenantId,
       );
       return this.prisma.withTenantContext({ tenantId }, async (tx) => {
-        const tenantUser = await (tx as any).tenantUser.findFirst({
+        const tenantUser = await tx.tenantUser.findFirst({
           where: { tenantId, userId, status: 'ACTIVE' },
           include: {
             role: {
@@ -194,7 +195,7 @@ export class AuthorizationService {
         } else if (role.permissions && Array.isArray(role.permissions)) {
           for (const p of role.permissions) {
             if (p.hasAccess) {
-              const scope = (p.scope as DataScope) || 'ORGANIZATION';
+              const scope = p.scope || 'ORGANIZATION';
               const modKey = (p.module || '').toLowerCase().trim();
               const existingScope = permMap.get(modKey);
               if (
@@ -370,7 +371,9 @@ export class AuthorizationService {
     teamIds: string[] = [],
   ): Promise<boolean> {
     try {
-      const recipientOr: any[] = [{ sharedWithUserId: userId }];
+      const recipientOr: Prisma.RecordShareWhereInput[] = [
+        { sharedWithUserId: userId },
+      ];
       if (teamIds.length > 0) {
         recipientOr.push({ sharedWithTeamId: { in: teamIds } });
       }
@@ -387,10 +390,7 @@ export class AuthorizationService {
         },
       });
       if (!share) return false;
-      return this.isSharePermissionSufficient(
-        (share as any).permission,
-        requiredAction,
-      );
+      return this.isSharePermissionSufficient(share.permission, requiredAction);
     } catch {
       return false;
     }
@@ -404,7 +404,9 @@ export class AuthorizationService {
     teamIds: string[] = [],
   ): Promise<string[]> {
     try {
-      const recipientOr: any[] = [{ sharedWithUserId: userId }];
+      const recipientOr: Prisma.RecordShareWhereInput[] = [
+        { sharedWithUserId: userId },
+      ];
       if (teamIds.length > 0) {
         recipientOr.push({ sharedWithTeamId: { in: teamIds } });
       }
@@ -422,10 +424,10 @@ export class AuthorizationService {
       });
 
       return shares
-        .filter((s: any) =>
+        .filter((s) =>
           this.isSharePermissionSufficient(s.permission, requiredAction),
         )
-        .map((s: any) => s.resourceId);
+        .map((s) => s.resourceId);
     } catch {
       return [];
     }
@@ -456,8 +458,8 @@ export class AuthorizationService {
 
       const teamIds = Array.from(
         new Set([
-          ...memberships.map((m: any) => m.teamId),
-          ...ledTeams.map((t: any) => t.id),
+          ...memberships.map((m) => m.teamId),
+          ...ledTeams.map((t) => t.id),
         ]),
       );
 
@@ -491,20 +493,21 @@ export class AuthorizationService {
     );
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       // Find direct and indirect subordinates
-      const allMemberships = await (tx as any).tenantUser.findMany({
+      const allMemberships = await tx.tenantUser.findMany({
         where: { tenantId, status: 'ACTIVE' },
         select: { id: true, userId: true, reportingManagerId: true },
       });
 
-      const membershipMap = new Map<string, any>();
+      const membershipMap = new Map<
+        string,
+        { id: string; userId: string; reportingManagerId: string | null }
+      >();
       for (const m of allMemberships) {
         membershipMap.set(m.id, m);
       }
 
       // Find currentUser membership ID
-      const userMembership = allMemberships.find(
-        (m: any) => m.userId === userId,
-      );
+      const userMembership = allMemberships.find((m) => m.userId === userId);
       if (!userMembership) {
         return [];
       }
@@ -541,7 +544,7 @@ export class AuthorizationService {
     userContext: UserAuthContext,
     permission: string,
     entityType: string,
-  ): Promise<any> {
+  ): Promise<Record<string, unknown>> {
     const tenantId = userContext.tenantId;
     if (!tenantId) {
       return { id: 'NEVER_MATCH_UNAUTHENTICATED' };
@@ -717,7 +720,7 @@ export class AuthorizationService {
 
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       // Find target user membership
-      const targetMembership = await (tx as any).tenantUser.findFirst({
+      const targetMembership = await tx.tenantUser.findFirst({
         where: { tenantId, userId: newOwnerUserId, status: 'ACTIVE' },
         include: { user: true, role: true },
       });
@@ -729,11 +732,11 @@ export class AuthorizationService {
       }
 
       // Find admin role in tenant
-      let adminRole = await (tx as any).role.findFirst({
+      let adminRole = await tx.role.findFirst({
         where: { tenantId, name: 'ADMIN', isSystem: true },
       });
       if (!adminRole) {
-        adminRole = await (tx as any).role.findFirst({
+        adminRole = await tx.role.findFirst({
           where: {
             tenantId,
             name: { in: ['Admin', 'ADMIN', 'Owner', 'OWNER'] },
@@ -742,13 +745,13 @@ export class AuthorizationService {
       }
 
       // 1. Demote old owner
-      await (tx as any).tenantUser.updateMany({
+      await tx.tenantUser.updateMany({
         where: { tenantId, userId: currentOwnerUserId },
         data: { isOrgOwner: false },
       });
 
       // 2. Promote new owner
-      await (tx as any).tenantUser.update({
+      await tx.tenantUser.update({
         where: { id: targetMembership.id },
         data: {
           isOrgOwner: true,

@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
+import { getErrorMessage } from '../../common/types/error.types';
 import {
   EMAIL_JOB_NAMES,
   InvoiceNotificationJobPayload,
@@ -10,7 +11,7 @@ import {
   SupportTicketJobPayload,
   SyncInboxJobPayload,
 } from '../interfaces/email-jobs';
-import { QUEUE_NAMES } from '../queue.constants';
+import { QUEUE_NAMES, isBullQueueReady } from '../queue.constants';
 
 export const EMAIL_DEFAULT_JOB_OPTS = {
   attempts: 3,
@@ -36,7 +37,9 @@ export class EmailQueueProducer {
    * Helper to check if queue is available (e.g. during testing or disconnected environments).
    */
   public isQueueAvailable(): boolean {
-    return Boolean(this.emailQueue);
+    return isBullQueueReady(
+      this.emailQueue as unknown as { client?: { status?: string } },
+    );
   }
 
   /**
@@ -271,9 +274,9 @@ export class EmailQueueProducer {
           };
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Notice while checking existing sync job ${jobId}: ${err?.message || err}`,
+        `Notice while checking existing sync job ${jobId}: ${getErrorMessage(err)}`,
       );
     }
 

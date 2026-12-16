@@ -18,6 +18,10 @@ import {
   navLibrary,
 } from "@/shared/lib/auth/rbac";
 import { useCRMStore } from "@/shared/store/useCRMStore";
+import {
+  clearActiveTenantContext,
+  type OwnCompanyWorkspaceInfo,
+} from "@/shared/lib/auth/tenant-context";
 
  
 const _STORAGE_TOKEN_KEY = "orbit_token";
@@ -45,6 +49,7 @@ type AuthUser = {
   isSuperAdmin?: boolean;
   isOrgOwner?: boolean;
   isOrgAdmin?: boolean;
+  ownCompanyWorkspace?: OwnCompanyWorkspaceInfo | null;
 };
 
 export type AuthInitStage =
@@ -68,7 +73,7 @@ export type AuthContextState = {
   initError: string | null;
   login: (email: string, password: string, staySignedIn?: boolean) => Promise<AuthUser | null | void>;
   logout: () => void;
-  refreshUser: () => Promise<void>;
+  refreshUser: () => Promise<AuthUser | null>;
   retryInit: () => Promise<void>;
   hasPermission: (permission: string) => boolean;
 };
@@ -223,6 +228,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       document.body.style.removeProperty("overflow");
     }
     clearCachedAccessToken();
+    clearActiveTenantContext();
     setUser(null);
     setStatus("unauthenticated");
     setInitStage("connecting");
@@ -230,6 +236,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setLoading(false);           // Prevent stuck loading state after logout
     setIsHydrated(true);         // Keep hydrated so login page renders immediately (not initializing)
     hasFetched.current = false;  // Allow SIGNED_IN event to re-run refreshUser on next login
+    void queryClient.cancelQueries();
     queryClient.clear();
     useCRMStore.getState().reset();
   }, [queryClient]);
@@ -253,12 +260,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [cleanupAuthState]);
 
-  const refreshUser = useCallback(async () => {
+  const refreshUser = useCallback(async (): Promise<AuthUser | null> => {
     // Do not run if a logout is in progress.
     // Without this guard, getSession() can return a stale Supabase session
     // (not yet invalidated in client cache) and restore has_session / auth state
     // in the middle of a signOut flow.
-    if (isLoggingOut.current) return;
+    if (isLoggingOut.current) return null;
 
     try {
       setInitError(null);
@@ -287,18 +294,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (typeof window !== "undefined" && !session && !hasSessionLocal) {
         setStatus("unauthenticated");
-        return;
+        return null;
       }
 
       // Double-check logout guard after the async getSession() call
-      if (isLoggingOut.current) return;
+      if (isLoggingOut.current) return null;
 
       setLoading(true);
       setInitStage("loading_data");
       const currentUser = await fetchCurrentUser();
 
       // Final guard: if logout happened while fetchCurrentUser was in flight, discard result
-      if (isLoggingOut.current) return;
+      if (isLoggingOut.current) return null;
 
       if (!currentUser) {
         clearCachedAccessToken();
@@ -310,20 +317,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem("has_session");
         }
         setStatus("unauthenticated");
-        return;
+        return null;
       }
-      setUser(currentUser);
+      setUser((prevUser) => {
+        if (prevUser?.id && prevUser.id !== currentUser.id) {
+          clearActiveTenantContext();
+          void queryClient.cancelQueries();
+          queryClient.clear();
+          useCRMStore.getState().reset();
+        }
+        return currentUser;
+      });
       setStatus("authenticated");
       setInitStage("ready");
+      return currentUser;
      
     } catch (error: unknown) {
       if (error instanceof Error && error.message === "INVITATION_REQUIRED") {
         if (typeof window !== "undefined" && !window.location.pathname.startsWith("/invite")) {
           window.location.href = "/invite";
-          return;
+          return null;
         }
         setStatus("unauthenticated");
-        return;
+        return null;
       }
       if (error instanceof Error && error.message === "NEEDS_ONBOARDING") {
         if (
@@ -332,19 +348,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           !window.location.pathname.startsWith("/invite")
         ) {
           window.location.href = "/onboarding";
-          return;
+          return null;
         }
         setStatus("unauthenticated");
-        return;
+        return null;
       }
       console.warn("Auth initialization issue:", error);
       if (typeof window !== "undefined") localStorage.removeItem("has_session");
       setInitError(error instanceof Error ? error.message : "Failed to restore session");
       setStatus("unauthenticated");
+      return null;
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [queryClient]);
 
   const retryInit = useCallback(async () => {
     hasFetched.current = true;
@@ -404,6 +421,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       // Clear previous user's cache BEFORE marking authenticated so newly mounted
       // queries for the incoming user are not wiped mid-flight.
+      clearActiveTenantContext();
       queryClient.clear();
 
       setUser(response.data.user);

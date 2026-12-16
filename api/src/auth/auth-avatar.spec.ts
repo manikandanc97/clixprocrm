@@ -1,21 +1,41 @@
 import { BadRequestException } from '@nestjs/common';
+import type { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from './auth.service';
 
 describe('AuthService Avatar Upload Suite', () => {
+  type AuthArgs = ConstructorParameters<typeof AuthService>;
   let authService: AuthService;
-  let mockPrisma: any;
-  let mockBrandingService: any;
-  let mockMediaQueueProducer: any;
+  let mockPrisma: { user: { update: jest.Mock } };
+  let mockBrandingService: {
+    persistRawAvatar: jest.Mock;
+    getPublicAvatarUrl: jest.Mock;
+    processAndUploadAvatar: jest.Mock;
+  };
+  let mockMediaQueueProducer: {
+    isQueueAvailable: jest.Mock;
+    enqueueAvatarMedia: jest.Mock;
+  };
 
   beforeEach(() => {
     mockPrisma = {
       user: {
-        update: jest.fn().mockImplementation(async ({ where, data }) => ({
-          id: where.id,
-          name: 'Test User',
-          email: 'test@example.com',
-          avatar: data.avatar,
-        })),
+        update: jest
+          .fn()
+          .mockImplementation(
+            ({
+              where,
+              data,
+            }: {
+              where: { id: string };
+              data: { avatar: string };
+            }) =>
+              Promise.resolve({
+                id: where.id,
+                name: 'Test User',
+                email: 'test@example.com',
+                avatar: data.avatar,
+              }),
+          ),
       },
     };
 
@@ -46,9 +66,9 @@ describe('AuthService Avatar Upload Suite', () => {
     };
 
     authService = new AuthService(
-      mockPrisma,
-      mockBrandingService,
-      mockMediaQueueProducer,
+      mockPrisma as unknown as PrismaService,
+      mockBrandingService as unknown as AuthArgs[1],
+      mockMediaQueueProducer as unknown as AuthArgs[2],
     );
   });
 
@@ -146,8 +166,8 @@ describe('AuthService Avatar Upload Suite', () => {
 
     it('should fallback to synchronous processing when producer is omitted', async () => {
       const synchronousAuthService = new AuthService(
-        mockPrisma,
-        mockBrandingService,
+        mockPrisma as unknown as PrismaService,
+        mockBrandingService as unknown as AuthArgs[1],
         undefined,
       );
 

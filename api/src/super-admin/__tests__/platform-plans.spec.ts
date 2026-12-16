@@ -7,8 +7,33 @@ import { PlatformPlansService } from '../services/platform-plans.service';
 
 describe('PlatformPlansService SaaS Pricing Suite', () => {
   let service: PlatformPlansService;
-  let prismaMock: any;
-  let entitlementServiceMock: any;
+  let prismaMock: {
+    plan: {
+      count: jest.Mock;
+      findMany: jest.Mock;
+      findUnique: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      upsert: jest.Mock;
+      updateMany: jest.Mock;
+      delete: jest.Mock;
+    };
+    tenant: { groupBy: jest.Mock; count: jest.Mock; updateMany: jest.Mock };
+    aiModel: {
+      findMany: jest.Mock;
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+    };
+    planAiEntitlement: {
+      create: jest.Mock;
+      upsert: jest.Mock;
+      updateMany: jest.Mock;
+      deleteMany: jest.Mock;
+    };
+    $transaction: jest.Mock;
+    createSealedAuditLog: jest.Mock;
+  };
+  let entitlementServiceMock: { invalidateAllCache: jest.Mock };
 
   beforeEach(async () => {
     prismaMock = {
@@ -18,15 +43,18 @@ describe('PlatformPlansService SaaS Pricing Suite', () => {
         findUnique: jest.fn(),
         create: jest
           .fn()
-          .mockImplementation((args) =>
-            Promise.resolve({ id: args.data.id, ...args.data }),
+          .mockImplementation((args: { data: { id: string } }) =>
+            Promise.resolve({ ...args.data }),
           ),
         update: jest.fn(),
         upsert: jest.fn().mockResolvedValue({ id: 'plan-1' }),
         updateMany: jest.fn(),
+        delete: jest.fn(),
       },
       tenant: {
         groupBy: jest.fn(),
+        count: jest.fn(),
+        updateMany: jest.fn(),
       },
       aiModel: {
         findMany: jest.fn(),
@@ -37,8 +65,11 @@ describe('PlatformPlansService SaaS Pricing Suite', () => {
         create: jest.fn().mockResolvedValue({ id: 'ent-1' }),
         upsert: jest.fn(),
         updateMany: jest.fn(),
+        deleteMany: jest.fn(),
       },
-      $transaction: jest.fn(async (cb) => cb(prismaMock)),
+      $transaction: jest.fn((cb: (tx: typeof prismaMock) => unknown) =>
+        cb(prismaMock),
+      ),
       createSealedAuditLog: jest.fn().mockResolvedValue({ id: 'audit-1' }),
     };
 
@@ -206,7 +237,9 @@ describe('PlatformPlansService SaaS Pricing Suite', () => {
       await expect(
         service.updatePlan(
           'pro',
-          { status: 'INVALID_STATUS' as any },
+          { status: 'INVALID_STATUS' } as unknown as Parameters<
+            typeof service.updatePlan
+          >[1],
           'actor-1',
         ),
       ).rejects.toThrow(BadRequestException);

@@ -2,6 +2,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Logger, forwardRef } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { BillingWebhookService } from '../../common/billing/billing-webhook.service';
+import { getErrorMessage, getErrorStack } from '../../common/types/error.types';
 import {
   BillingWebhookJobPayload,
   WEBHOOK_JOB_NAMES,
@@ -43,10 +44,10 @@ export class WebhookQueueProcessor extends WorkerHost {
           );
           return { skipped: true, reason: `Unknown job type: ${job.name}` };
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `[WEBHOOK WORKER] Job "${job.name}" (ID: ${job.id}, EventId: ${job.data?.providerEventId}, Tenant: ${job.data?.tenantId}, Correlation: ${job.data?.correlationId}) failed: ${err?.message || err}`,
-        err?.stack,
+        `[WEBHOOK WORKER] Job "${job.name}" (ID: ${job.id}, EventId: ${job.data?.providerEventId}, Tenant: ${job.data?.tenantId}, Correlation: ${job.data?.correlationId}) failed: ${getErrorMessage(err)}`,
+        getErrorStack(err),
       );
       // Re-throw to allow BullMQ bounded exponential backoff retries
       throw err;

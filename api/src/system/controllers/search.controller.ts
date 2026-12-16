@@ -10,6 +10,7 @@ import {
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
 import { UserAuthContext } from '../../auth/authorization/authorization-types';
+import type { TenantRequest } from '../../common/types/request.types';
 import {
   checkRateLimit,
   getClientIp,
@@ -24,7 +25,7 @@ export class SearchController {
   constructor(private readonly searchService: SearchService) {}
 
   @Get()
-  async globalSearch(@Req() req: any, @Query('q') q: string) {
+  async globalSearch(@Req() req: TenantRequest, @Query('q') q: string) {
     const ip = getClientIp(req);
     const identifier = `search_${ip}`;
     const rateLimit = await checkRateLimit(
@@ -35,7 +36,12 @@ export class SearchController {
       const retryAfterSeconds = Math.ceil(
         (rateLimit.resetTime - Date.now()) / 1000,
       );
-      req.res?.setHeader('Retry-After', retryAfterSeconds.toString());
+      const resWithHeader = (
+        req as unknown as {
+          res?: { setHeader?: (name: string, value: string) => void };
+        }
+      ).res;
+      resWithHeader?.setHeader?.('Retry-After', retryAfterSeconds.toString());
       throw new HttpException(
         {
           success: false,
@@ -50,12 +56,21 @@ export class SearchController {
     );
 
     const userContext: UserAuthContext = {
-      userId: req.user?.id || req.user?.sub,
+      userId: req.user?.id || req.user?.sub || '',
       tenantId: req.tenantId,
       isSuperAdmin: !!req.isSuperAdmin,
       isOrgOwner: !!req.isOrgOwner,
       roleName: req.userRole?.name,
-      roles: req.userRole ? [req.userRole] : [],
+      roles: req.userRole
+        ? [
+            {
+              ...req.userRole,
+              id: req.userRole.id ?? '',
+              isSystem: req.userRole.isSystem ?? false,
+              isActive: req.userRole.isActive ?? true,
+            },
+          ]
+        : [],
       branchId: req.branchId || null,
     };
     const data = await this.searchService.globalSearch(

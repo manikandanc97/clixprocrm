@@ -135,17 +135,17 @@ export class PlatformAiService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).aiModel.updateMany({
+      await tx.aiModel.updateMany({
         where: { isDefault: true },
         data: { isDefault: false },
       });
 
-      await (tx as any).aiModel.update({
+      await tx.aiModel.update({
         where: { id: modelId },
         data: { isDefault: true, isAvailable: true, status: 'ENABLED' },
       });
 
-      await (tx as any).platformConfig.upsert({
+      await tx.platformConfig.upsert({
         where: { id: 'global' },
         update: { defaultAiModelKey: model.modelKey },
         create: {
@@ -187,17 +187,17 @@ export class PlatformAiService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).aiModel.updateMany({
+      await tx.aiModel.updateMany({
         where: { isFallback: true },
         data: { isFallback: false },
       });
 
-      await (tx as any).aiModel.update({
+      await tx.aiModel.update({
         where: { id: modelId },
         data: { isFallback: true, isAvailable: true, status: 'ENABLED' },
       });
 
-      await (tx as any).platformConfig.upsert({
+      await tx.platformConfig.upsert({
         where: { id: 'global' },
         update: { fallbackAiModelKey: model.modelKey },
         create: {
@@ -251,19 +251,19 @@ export class PlatformAiService {
       ]);
 
       const activeChatModels = (allModels || []).filter(
-        (m: any) =>
+        (m) =>
           m.status === 'ENABLED' &&
           m.isChatModel !== false &&
           m.isAvailable !== false,
       );
 
-      const planOverviews = (plans || []).map((plan: any) => {
+      const planOverviews = (plans || []).map((plan) => {
         const allowedModels = (plan.aiEntitlements || [])
           .filter(
-            (e: any) =>
+            (e) =>
               e.model && e.model.status === 'ENABLED' && e.model.isAvailable,
           )
-          .map((e: any) => ({
+          .map((e) => ({
             id: e.model.id,
             modelKey: e.model.modelKey,
             displayName: e.model.displayName,
@@ -272,7 +272,9 @@ export class PlatformAiService {
             maxTokensPerDay: e.maxTokensPerDay,
           }));
 
-        let defaultModel = plan.defaultModel;
+        let defaultModel:
+          typeof plan.defaultModel | (typeof allowedModels)[number] =
+          plan.defaultModel;
         if (
           defaultModel &&
           (defaultModel.status !== 'ENABLED' || !defaultModel.isAvailable)
@@ -309,7 +311,7 @@ export class PlatformAiService {
         activeChatModels,
         allModels: allModels || [],
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       this.logger.error('Failed to get plan AI overview:', error);
       throw error;
     }
@@ -358,12 +360,12 @@ export class PlatformAiService {
     const previousDefault = plan.defaultModel?.displayName || 'None';
 
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).plan.update({
+      await tx.plan.update({
         where: { id: planId },
         data: { defaultModelId: modelId },
       });
 
-      await (tx as any).planAiEntitlement.upsert({
+      await tx.planAiEntitlement.upsert({
         where: {
           planId_modelId_capability: {
             planId,
@@ -434,7 +436,7 @@ export class PlatformAiService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).plan.update({
+      await tx.plan.update({
         where: { id: planId },
         data: {
           aiEnabled:
@@ -448,7 +450,7 @@ export class PlatformAiService {
       });
 
       if (dto.allowedModelIds && Array.isArray(dto.allowedModelIds)) {
-        await (tx as any).planAiEntitlement.updateMany({
+        await tx.planAiEntitlement.updateMany({
           where: {
             planId,
             modelId: { notIn: dto.allowedModelIds },
@@ -457,7 +459,7 @@ export class PlatformAiService {
         });
 
         for (const mId of dto.allowedModelIds) {
-          await (tx as any).planAiEntitlement.upsert({
+          await tx.planAiEntitlement.upsert({
             where: {
               planId_modelId_capability: {
                 planId,
@@ -602,12 +604,12 @@ export class PlatformAiService {
         estimatedCostUsd: Number(estimatedCostUsd.toFixed(4)),
         estimatedCostInr: Number(estimatedCostInr.toFixed(2)),
       },
-      topTenantsUsage: tenantBreakdownRaw.map((t: any) => ({
+      topTenantsUsage: tenantBreakdownRaw.map((t) => ({
         tenantId: t.tenantId,
         requestsCount: t._count.id,
         totalTokens: t._sum.totalTokens || 0,
       })),
-      recentLogs: recentLogs.map((log: any) => ({
+      recentLogs: recentLogs.map((log) => ({
         id: log.id,
         tenantId: log.tenantId,
         userId: log.userId,

@@ -13,6 +13,10 @@ import {
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { SupabaseAuthGuard } from '../auth/supabase.guard';
+import {
+  assertAuthenticatedRequest,
+  type AuthenticatedRequest,
+} from '../common/types/request.types';
 import { parsePaginationParams } from '../common/utils/pagination.util';
 import { CustomersService } from './customers.service';
 
@@ -24,12 +28,13 @@ export class CustomersController {
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async getCustomers(
-    @Req() req: any,
+    @Req() req: AuthenticatedRequest,
     @Query('page') page: string,
     @Query('limit') limit: string,
     @Query('search') search: string,
   ) {
-    const tenantId = req.user.tenantId;
+    assertAuthenticatedRequest(req);
+    const tenantId = req.tenantId || '';
     const { page: pageNum, limit: limitNum } = parsePaginationParams(
       { page, limit },
       10,
@@ -45,9 +50,13 @@ export class CustomersController {
 
   @Post()
   @Roles('ADMIN', 'MANAGER', 'SALES')
-  async createCustomer(@Req() req: any, @Body() body: any) {
-    const tenantId = req.user.tenantId;
-    const userId = req.user.sub;
+  async createCustomer(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: Parameters<CustomersService['createCustomer']>[2],
+  ) {
+    assertAuthenticatedRequest(req);
+    const tenantId = req.tenantId || '';
+    const userId = req.user.sub || req.user.id;
 
     return this.customersService.createCustomer(tenantId, userId, body);
   }
@@ -55,25 +64,34 @@ export class CustomersController {
   @Put(':id')
   @Roles('ADMIN', 'MANAGER', 'SALES')
   async updateCustomer(
-    @Req() req: any,
+    @Req() req: AuthenticatedRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: Parameters<CustomersService['updateCustomer']>[2],
   ) {
-    const tenantId = req.user.tenantId;
+    assertAuthenticatedRequest(req);
+    const tenantId = req.tenantId || '';
     return this.customersService.updateCustomer(tenantId, id, body);
   }
 
   @Delete(':id')
   @Roles('ADMIN', 'MANAGER')
-  async deleteCustomer(@Req() req: any, @Param('id') id: string) {
-    const tenantId = req.user.tenantId;
+  async deleteCustomer(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    assertAuthenticatedRequest(req);
+    const tenantId = req.tenantId || '';
     return this.customersService.deleteCustomer(tenantId, id);
   }
 
   @Post('bulk-delete')
   @Roles('ADMIN', 'MANAGER')
-  async bulkDeleteCustomers(@Req() req: any, @Body() body: { ids: string[] }) {
-    const tenantId = req.user.tenantId;
+  async bulkDeleteCustomers(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: { ids: string[] },
+  ) {
+    assertAuthenticatedRequest(req);
+    const tenantId = req.tenantId || '';
     return this.customersService.bulkDeleteCustomers(tenantId, body.ids);
   }
 }

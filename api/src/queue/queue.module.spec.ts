@@ -13,10 +13,10 @@ import { QueueModule } from './queue.module';
 import { QueueMetricsService } from './services/queue-metrics.service';
 
 jest.mock('bullmq', () => {
-  const actual = jest.requireActual('bullmq');
+  const actual = jest.requireActual<Record<string, unknown>>('bullmq');
   return {
     ...actual,
-    Queue: jest.fn().mockImplementation((name, opts) => ({
+    Queue: jest.fn().mockImplementation((name: string, opts: unknown) => ({
       name,
       opts,
       add: jest.fn(),
@@ -24,12 +24,16 @@ jest.mock('bullmq', () => {
       disconnect: jest.fn().mockResolvedValue(undefined),
       on: jest.fn(),
     })),
-    Worker: jest.fn().mockImplementation((name, processor, opts) => ({
-      name,
-      opts,
-      close: jest.fn().mockResolvedValue(undefined),
-      on: jest.fn(),
-    })),
+    Worker: jest
+      .fn()
+      .mockImplementation(
+        (name: string, _processor: unknown, opts: unknown) => ({
+          name,
+          opts,
+          close: jest.fn().mockResolvedValue(undefined),
+          on: jest.fn(),
+        }),
+      ),
   };
 });
 

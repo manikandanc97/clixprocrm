@@ -19,7 +19,7 @@ export interface GuardHttpRequest {
   tenantId?: string;
   user?: AuthenticatedUser;
   sessionId?: string;
-  _verifiedDbUser?: unknown;
+  _verifiedDbUser?: import('./supabase-guard-cache.util').DbAuthUserSnapshot;
 }
 
 export function extractBearerOrCookieToken(request: GuardHttpRequest): string {
@@ -40,8 +40,7 @@ export function extractBearerOrCookieToken(request: GuardHttpRequest): string {
 
   try {
     const parsed = JSON.parse(decodeURIComponent(match[1])) as
-      | string[]
-      | { access_token?: string };
+      string[] | { access_token?: string };
     const first = Array.isArray(parsed) ? parsed[0] : parsed.access_token;
     return typeof first === 'string' ? first : '';
   } catch {
@@ -73,19 +72,34 @@ function buildUserFromClaims(
   sessionId: string,
   defaultRoleAud = false,
 ): AuthenticatedUser {
-  const sub = String(verifiedClaims.sub || '');
+  const sub = typeof verifiedClaims.sub === 'string' ? verifiedClaims.sub : '';
   return {
-    ...(verifiedClaims as unknown as AuthenticatedUser),
     id: sub,
     sub,
     email:
       typeof verifiedClaims.email === 'string'
         ? verifiedClaims.email
         : undefined,
+    phone:
+      typeof verifiedClaims.phone === 'string'
+        ? verifiedClaims.phone
+        : undefined,
+    created_at:
+      typeof verifiedClaims.created_at === 'string'
+        ? verifiedClaims.created_at
+        : '',
     user_metadata:
-      (verifiedClaims.user_metadata as Record<string, unknown>) || {},
+      verifiedClaims.user_metadata &&
+      typeof verifiedClaims.user_metadata === 'object' &&
+      !Array.isArray(verifiedClaims.user_metadata)
+        ? verifiedClaims.user_metadata
+        : {},
     app_metadata:
-      (verifiedClaims.app_metadata as Record<string, unknown>) || {},
+      verifiedClaims.app_metadata &&
+      typeof verifiedClaims.app_metadata === 'object' &&
+      !Array.isArray(verifiedClaims.app_metadata)
+        ? verifiedClaims.app_metadata
+        : {},
     role:
       typeof verifiedClaims.role === 'string'
         ? verifiedClaims.role
@@ -98,11 +112,16 @@ function buildUserFromClaims(
         : defaultRoleAud
           ? 'authenticated'
           : '',
-    aal:
-      typeof verifiedClaims.aal === 'string' ? verifiedClaims.aal : 'aal1',
+    aal: typeof verifiedClaims.aal === 'string' ? verifiedClaims.aal : 'aal1',
     amr: Array.isArray(verifiedClaims.amr)
-      ? (verifiedClaims.amr as Array<string | { method?: string }>)
+      ? verifiedClaims.amr.filter(
+          (item): item is string | { method?: string } =>
+            typeof item === 'string' ||
+            (typeof item === 'object' && item !== null),
+        )
       : [],
+    exp:
+      typeof verifiedClaims.exp === 'number' ? verifiedClaims.exp : undefined,
     sessionId,
   };
 }
@@ -116,9 +135,10 @@ export async function verifyTokenWithSupabaseOrOffline(
   let sessionId = '';
 
   const authClient = supabase.auth as SupabaseClient['auth'] & {
-    getClaims?: (
-      jwt: string,
-    ) => Promise<{ data?: { claims?: Record<string, unknown> }; error?: unknown }>;
+    getClaims?: (jwt: string) => Promise<{
+      data?: { claims?: Record<string, unknown> };
+      error?: unknown;
+    }>;
   };
 
   if (typeof authClient.getClaims === 'function') {
@@ -142,7 +162,9 @@ export async function verifyTokenWithSupabaseOrOffline(
 
   if (!user) {
     try {
-      const { data, error } = await (supabase as SupabaseClient).auth.getUser(token);
+      const { data, error } = await (supabase as SupabaseClient).auth.getUser(
+        token,
+      );
       if (!error && data?.user) {
         user = { ...(data.user as AuthenticatedUser) };
         sessionId = deriveSessionId(
@@ -156,7 +178,8 @@ export async function verifyTokenWithSupabaseOrOffline(
             user.amr = offlineClaims.amr as Array<string | { method?: string }>;
           }
           if (offlineClaims.session_id) sessionId = offlineClaims.session_id;
-          if (typeof offlineClaims.exp === 'number') user.exp = offlineClaims.exp;
+          if (typeof offlineClaims.exp === 'number')
+            user.exp = offlineClaims.exp;
         } catch {
           // Never decode unverified JWT payloads; keep defaults from Supabase getUser
         }
@@ -186,7 +209,9 @@ export async function verifyTokenWithSupabaseOrOffline(
     }
 
     if (!user) {
-      throw new UnauthorizedException('Invalid or expired authentication token');
+      throw new UnauthorizedException(
+        'Invalid or expired authentication token',
+      );
     }
 
     if (!user.id) user.id = user.sub || '';

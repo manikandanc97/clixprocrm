@@ -1,6 +1,22 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { PrismaService } from '../../prisma/prisma.service';
+
+interface AiFeatureToggle {
+  id?: string;
+  enabled?: boolean;
+}
+
+export interface AiSettingsUpdateInput {
+  features?: AiFeatureToggle[];
+  isAiEnabled?: boolean;
+  useRag?: boolean;
+  provider?: string;
+  model?: string;
+  temperature?: number;
+  apiKey?: string | null;
+}
 
 const DEFAULT_AI_FEATURES = [
   {
@@ -86,17 +102,17 @@ export class SettingsService {
     });
   }
 
-  async updateAiSettings(tenantId: string, data: any) {
+  async updateAiSettings(tenantId: string, data: AiSettingsUpdateInput) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       let isAiEnabled: boolean | undefined = undefined;
       let useRag: boolean | undefined = undefined;
 
       if (Array.isArray(data.features)) {
-        const f1 = data.features.find((f: any) => f.id === 'f1');
+        const f1 = data.features.find((f) => f.id === 'f1');
         if (f1 && typeof f1.enabled === 'boolean') {
           isAiEnabled = f1.enabled;
         }
-        const f7 = data.features.find((f: any) => f.id === 'f7');
+        const f7 = data.features.find((f) => f.id === 'f7');
         if (f7 && typeof f7.enabled === 'boolean') {
           useRag = f7.enabled;
         }
@@ -109,7 +125,7 @@ export class SettingsService {
         useRag = data.useRag;
       }
 
-      const updatePayload: any = {};
+      const updatePayload: Prisma.TenantAiConfigUpdateInput = {};
       if (isAiEnabled !== undefined) updatePayload.isAiEnabled = isAiEnabled;
       if (useRag !== undefined) updatePayload.useRag = useRag;
       if (data.model) updatePayload.model = String(data.model);
@@ -117,14 +133,17 @@ export class SettingsService {
         updatePayload.temperature = data.temperature;
 
       // Handle Bring-Your-Own-Key API Key Encryption
+      let encryptedApiKey: string | null | undefined;
       if (data.apiKey !== undefined) {
         if (
           typeof data.apiKey === 'string' &&
           data.apiKey.trim().length > 0 &&
           !data.apiKey.includes('••••')
         ) {
-          updatePayload.apiKey = this.enc.encrypt(data.apiKey.trim());
+          encryptedApiKey = this.enc.encrypt(data.apiKey.trim());
+          updatePayload.apiKey = encryptedApiKey;
         } else if (data.apiKey === null || data.apiKey === '') {
+          encryptedApiKey = null;
           updatePayload.apiKey = null;
         }
       }
@@ -141,9 +160,7 @@ export class SettingsService {
           isAiEnabled: isAiEnabled ?? true,
           useRag: useRag ?? true,
           useTools: true,
-          ...(updatePayload.apiKey !== undefined
-            ? { apiKey: updatePayload.apiKey }
-            : {}),
+          ...(encryptedApiKey !== undefined ? { apiKey: encryptedApiKey } : {}),
         },
       });
 
@@ -173,7 +190,12 @@ export class SettingsService {
         securityAlerts: true,
       };
 
-      const saved = (user?.notificationPrefs as Record<string, any>) || {};
+      const saved =
+        user?.notificationPrefs &&
+        typeof user.notificationPrefs === 'object' &&
+        !Array.isArray(user.notificationPrefs)
+          ? (user.notificationPrefs as Record<string, boolean>)
+          : {};
       const prefs = { ...DEFAULT_NOTIFICATION_PREFS, ...saved };
 
       return {
@@ -271,7 +293,7 @@ export class SettingsService {
   async updateNotificationSettings(
     tenantId: string,
     userId: string,
-    data: any,
+    data: Record<string, unknown>,
   ) {
     return this.prisma.withTenantContext({ tenantId }, async (tx) => {
       const user = await tx.user.findUnique({
@@ -279,8 +301,13 @@ export class SettingsService {
         select: { notificationPrefs: true },
       });
 
-      const current = (user?.notificationPrefs as Record<string, any>) || {};
-      const updatedPrefs = { ...current, ...data };
+      const current =
+        user?.notificationPrefs &&
+        typeof user.notificationPrefs === 'object' &&
+        !Array.isArray(user.notificationPrefs)
+          ? (user.notificationPrefs as Record<string, unknown>)
+          : {};
+      const updatedPrefs = { ...current, ...data } as Prisma.InputJsonValue;
 
       await tx.user.update({
         where: { id: userId },

@@ -68,14 +68,15 @@ export class ImapFlowClientWrapper implements IImapClient {
     }
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
     if (this.isConnected) {
       try {
-        await this.client.close();
+        this.client.close();
       } finally {
         this.isConnected = false;
       }
     }
+    return Promise.resolve();
   }
 
   async fetchMessages(
@@ -88,8 +89,9 @@ export class ImapFlowClientWrapper implements IImapClient {
 
     try {
       // If mailbox is empty (exists === 0), return early
-      const mailbox = this.client.mailbox;
-      if (!mailbox || (mailbox as any).exists === 0) {
+      const mailbox = this.client.mailbox as
+        { exists?: number } | false | undefined;
+      if (!mailbox || mailbox.exists === 0) {
         return [];
       }
 
@@ -112,6 +114,7 @@ export class ImapFlowClientWrapper implements IImapClient {
           continue;
         }
 
+        const msgWithThread = msg as { threadId?: string | number | null };
         messages.push({
           uid: msg.uid,
           seq: msg.seq,
@@ -119,8 +122,8 @@ export class ImapFlowClientWrapper implements IImapClient {
           internalDate: msg.internalDate
             ? new Date(msg.internalDate)
             : undefined,
-          externalThreadId: (msg as any).threadId
-            ? String((msg as any).threadId)
+          externalThreadId: msgWithThread.threadId
+            ? String(msgWithThread.threadId)
             : null,
         });
 

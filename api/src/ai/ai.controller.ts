@@ -10,9 +10,24 @@ import {
 import type { FastifyReply } from 'fastify';
 import { SupabaseAuthGuard } from '../auth/supabase.guard';
 import { TenantGuard } from '../auth/tenant.guard';
+import {
+  getErrorMessage,
+  getErrorStack,
+  getErrorStatus,
+} from '../common/types/error.types';
+import {
+  assertAuthenticatedRequest,
+  type AuthenticatedRequest,
+} from '../common/types/request.types';
 import { AiEntitlementService } from './ai-entitlement.service';
 import { AiSecurityService } from './ai-security.service';
-import { AiService } from './ai.service';
+import { AiService, type AiChatMessageInput } from './ai.service';
+
+interface AiChatBody {
+  model?: string;
+  capability?: string;
+  messages?: AiChatMessageInput[];
+}
 
 @UseGuards(SupabaseAuthGuard, TenantGuard)
 @Controller('ai')
@@ -27,7 +42,8 @@ export class AiController {
    * Returns ONLY the AI models and capabilities entitled for the current user's workspace plan.
    */
   @Get('models')
-  async getEntitledModels(@Req() req: any) {
+  async getEntitledModels(@Req() req: AuthenticatedRequest) {
+    assertAuthenticatedRequest(req);
     const isSuperAdmin = req.isSuperAdmin || false;
     const tenantId = isSuperAdmin ? undefined : req.tenantId;
     const entitlements =
@@ -39,17 +55,22 @@ export class AiController {
   }
 
   @Post('chat')
-  async chat(@Body() body: any, @Res() res: FastifyReply, @Req() req: any) {
+  async chat(
+    @Body() body: AiChatBody,
+    @Res() res: FastifyReply,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    assertAuthenticatedRequest(req);
     const startMs = Date.now();
-    const tenantId = req.tenantId;
-    const userId = req.user?.id || req.user?.sub;
+    const tenantId = req.tenantId || '';
+    const userId = req.user.id || req.user.sub || '';
     const userRole = req.userRole;
     const isSuperAdmin = req.isSuperAdmin || false;
-    const requestedModel = body.model;
-    const capability = body.capability || 'chat';
+    const requestedModel = body?.model;
+    const capability = body?.capability || 'chat';
 
     try {
-      const messages = body.messages || [];
+      const messages = body?.messages || [];
 
       // 1. Authoritative Backend Model Entitlement Validation
       const validatedModel =
@@ -91,13 +112,16 @@ export class AiController {
 
       // Pipe UI message stream to response (CORS is handled globally by NestJS middleware)
       const pipePromise = streamResult.pipeUIMessageStreamToResponse(res.raw);
-      if (pipePromise && pipePromise.catch) {
-        pipePromise.catch((error: any) => {
+      if (pipePromise && typeof pipePromise.catch === 'function') {
+        pipePromise.catch((error: unknown) => {
           console.error('[AI CHAT ERROR] Error during streaming:', error);
-          if (error.stack) console.error('[AI CHAT ERROR] Stack:', error.stack);
+          const stack = getErrorStack(error);
+          if (stack) console.error('[AI CHAT ERROR] Stack:', stack);
         });
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
+      const errMsg = getErrorMessage(e);
+      const errName = e instanceof Error ? e.name : '';
       const latencyMs = Date.now() - startMs;
       await this.aiEntitlementService.recordUsage({
         tenantId: tenantId || 'platform',
@@ -106,35 +130,35 @@ export class AiController {
         capability,
         latencyMs,
         status: 'FAILED',
-        errorMessage: e.message || String(e),
+        errorMessage: errMsg,
       });
 
-      console.error('[AI CHAT ERROR] Controller exception:', e.message || e);
+      console.error('[AI CHAT ERROR] Controller exception:', errMsg);
       let status =
-        e.status ||
-        (e.name === 'ForbiddenException'
+        getErrorStatus(e) ??
+        (errName === 'ForbiddenException'
           ? 403
-          : e.name === 'ServiceUnavailableException'
+          : errName === 'ServiceUnavailableException'
             ? 503
             : 500);
       let code = 'AI_PROVIDER_ERROR';
 
-      if (e.message?.includes('AI_SERVICES_UNAVAILABLE')) {
+      if (errMsg.includes('AI_SERVICES_UNAVAILABLE')) {
         code = 'AI_SERVICES_UNAVAILABLE';
         status = 503;
-      } else if (e.message?.includes('AI_NOT_ENABLED_FOR_PLAN')) {
+      } else if (errMsg.includes('AI_NOT_ENABLED_FOR_PLAN')) {
         code = 'AI_NOT_ENABLED_FOR_PLAN';
         status = 403;
-      } else if (e.message?.includes('AI_MODEL_NOT_ENTITLED')) {
+      } else if (errMsg.includes('AI_MODEL_NOT_ENTITLED')) {
         code = 'AI_MODEL_NOT_ENTITLED';
         status = 403;
-      } else if (e.message?.includes('AI_USAGE_LIMIT_EXCEEDED')) {
+      } else if (errMsg.includes('AI_USAGE_LIMIT_EXCEEDED')) {
         code = 'AI_USAGE_LIMIT_EXCEEDED';
         status = 429;
       }
 
       res.status(status).send({
-        error: e.message || 'AI request failed.',
+        error: errMsg || 'AI request failed.',
         code,
       });
     }

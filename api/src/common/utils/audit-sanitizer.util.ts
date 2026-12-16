@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+
 /**
  * AuditLog Payload Sanitization Utility
  * Ensures no sensitive credentials, secrets, hashes, or oversized payloads enter the audit trail.
@@ -53,14 +55,14 @@ const SAFE_EXEMPTION_KEYS = new Set([
  * - Limits string lengths and total payload size to prevent flooding
  */
 export function sanitizeAuditDetails(
-  details: any,
+  details: unknown,
   maxSizeBytes = 2048,
-): Record<string, any> {
+): Prisma.InputJsonObject {
   if (!details || typeof details !== 'object' || Array.isArray(details)) {
     return {};
   }
 
-  const sanitized: Record<string, any> = {};
+  const sanitized: Record<string, Prisma.InputJsonValue | null> = {};
 
   for (const [key, value] of Object.entries(details)) {
     const lowerKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -83,21 +85,25 @@ export function sanitizeAuditDetails(
     } else if (Array.isArray(value)) {
       sanitized[key] = value
         .slice(0, 50)
-        .map((item) =>
-          typeof item === 'object' && item !== null
-            ? sanitizeAuditDetails(item, maxSizeBytes)
-            : typeof item === 'string'
-              ? item.slice(0, 200)
-              : item,
-        );
+        .map((item): Prisma.InputJsonValue | null => {
+          if (item === null || item === undefined) return null;
+          if (typeof item === 'object') {
+            return sanitizeAuditDetails(item, maxSizeBytes);
+          }
+          if (typeof item === 'string') {
+            return item.slice(0, 200);
+          }
+          if (typeof item === 'number' || typeof item === 'boolean') {
+            return item;
+          }
+          return String(item);
+        });
     } else if (typeof value === 'string') {
       sanitized[key] = value.length > 500 ? value.slice(0, 500) : value;
-    } else if (
-      typeof value === 'number' ||
-      typeof value === 'boolean' ||
-      typeof value === 'bigint'
-    ) {
+    } else if (typeof value === 'number' || typeof value === 'boolean') {
       sanitized[key] = value;
+    } else if (typeof value === 'bigint') {
+      sanitized[key] = value.toString();
     }
   }
 

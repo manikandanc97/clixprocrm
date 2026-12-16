@@ -3,6 +3,10 @@ import { Permissions } from '../../auth/permissions.decorator';
 import { PermissionsGuard } from '../../auth/permissions.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../../common/types/request.types';
 import { RoleStatsService } from '../services/role-stats.service';
 import { RolesService } from '../services/roles.service';
 
@@ -16,7 +20,8 @@ export class RoleManagementController {
 
   @Get()
   @Permissions('Roles:View')
-  async getRoleManagementStats(@Req() req: any) {
+  async getRoleManagementStats(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const data = await this.roleStatsService.getRoleManagementStats(
       req.tenantId,
     );

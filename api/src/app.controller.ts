@@ -15,6 +15,10 @@ import { RolesGuard } from './auth/roles.guard';
 import { SupabaseAuthGuard } from './auth/supabase.guard';
 import { TenantGuard } from './auth/tenant.guard';
 import { SecurityConfigValidator } from './common/utils/security-config.validator';
+import type {
+  AuthenticatedRequest,
+  TenantRequest,
+} from './common/types/request.types';
 import { PrismaService } from './prisma/prisma.service';
 
 @Controller(['crm', ''])
@@ -51,7 +55,7 @@ export class AppController {
       try {
         await this.prisma.$queryRaw`SELECT 1`;
         checks.database = { status: 'UP' };
-      } catch (err: any) {
+      } catch {
         checks.database = {
           status: 'DOWN',
           message: 'Database connection check failed',
@@ -121,7 +125,7 @@ export class AppController {
 
   @Get('auth-test')
   @UseGuards(SupabaseAuthGuard)
-  testAuth(@Req() req: any) {
+  testAuth(@Req() req: AuthenticatedRequest) {
     return {
       message: 'Authenticated successfully',
       user: req.user,
@@ -130,7 +134,7 @@ export class AppController {
 
   @Get('tenant-test')
   @UseGuards(SupabaseAuthGuard, TenantGuard)
-  testTenant(@Req() req: any) {
+  testTenant(@Req() req: TenantRequest) {
     return {
       message: 'Tenant resolved successfully',
       tenantId: req.tenantId,

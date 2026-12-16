@@ -2,10 +2,13 @@ import { SecurityOperationsService } from '../super-admin/services/security-oper
 
 describe('P6 Security Component Health Suite', () => {
   let secOpsService: SecurityOperationsService;
-  let mockPrisma: any;
-  let mockIntegrityMonitor: any;
-  let mockArchiveService: any;
-  let mockIncidentsService: any;
+  let mockPrisma: {
+    $queryRaw: jest.Mock;
+    userSession: { count: jest.Mock };
+  };
+  let mockIntegrityMonitor: { getSystemStatus: jest.Mock };
+  let mockArchiveService: { getOutboxStats: jest.Mock };
+  let mockIncidentsService: { getSecurityCenterStatus: jest.Mock };
 
   beforeEach(() => {
     mockPrisma = {
@@ -46,14 +49,19 @@ describe('P6 Security Component Health Suite', () => {
     process.env.AWS_ACCESS_KEY_ID = 'test-key';
     process.env.AWS_SECRET_ACCESS_KEY = 'test-secret';
 
+    type SecOpsArgs = ConstructorParameters<typeof SecurityOperationsService>;
     secOpsService = new SecurityOperationsService(
-      mockPrisma,
-      mockIntegrityMonitor,
-      mockArchiveService,
-      mockIncidentsService,
+      mockPrisma as unknown as SecOpsArgs[0],
+      mockIntegrityMonitor as unknown as SecOpsArgs[1],
+      mockArchiveService as unknown as SecOpsArgs[2],
+      mockIncidentsService as unknown as SecOpsArgs[3],
     );
 
-    (secOpsService as any).redisClient = {
+    (
+      secOpsService as unknown as {
+        redisClient: { ping: jest.Mock };
+      }
+    ).redisClient = {
       ping: jest.fn().mockResolvedValue('PONG'),
     };
   });

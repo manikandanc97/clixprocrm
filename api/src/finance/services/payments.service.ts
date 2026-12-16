@@ -59,7 +59,11 @@ export class PaymentsService {
   private async authorizeInvoice(
     userContext: UserAuthContext | undefined,
     permission: string,
-    invoice?: any,
+    invoice?: {
+      id: string;
+      tenantId: string;
+      createdById?: string | null;
+    },
   ): Promise<void> {
     if (!userContext) return;
     if (!this.authService) {

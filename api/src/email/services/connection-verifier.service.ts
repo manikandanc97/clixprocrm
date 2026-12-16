@@ -7,6 +7,7 @@ import {
   isPrivateOrReservedIPv4,
   isPrivateOrReservedIPv6,
 } from '../../common/utils/ssrf.util';
+import { getErrorMessage } from '../../common/types/error.types';
 
 export interface SmtpVerifyParams {
   host: string;
@@ -128,14 +129,15 @@ export class ConnectionVerifierService {
 
       await transporter.verify();
       return { success: true };
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err);
       this.logger.warn(
-        `SMTP verification failed for ${params.host}:${params.port}: ${err?.message || err}`,
+        `SMTP verification failed for ${params.host}:${params.port}: ${msg}`,
       );
       return {
         success: false,
         error: this.sanitizeErrorMessage(
-          err?.message || 'SMTP connection or authentication failed',
+          msg || 'SMTP connection or authentication failed',
         ),
       };
     }
@@ -166,7 +168,9 @@ export class ConnectionVerifierService {
               isResolved = true;
               try {
                 socket.destroy();
-              } catch {}
+              } catch {
+                /* ignore socket destroy error on timeout */
+              }
               resolve({
                 success: false,
                 error: 'IMAP connection timed out after 10 seconds',
@@ -183,7 +187,9 @@ export class ConnectionVerifierService {
               clearTimeout(timer);
               try {
                 socket.destroy();
-              } catch {}
+              } catch {
+                /* ignore socket destroy error on resolve */
+              }
               resolve(result);
             }
           };
@@ -250,32 +256,34 @@ export class ConnectionVerifierService {
               );
             }
 
-            socket.on('error', (err: any) => {
+            socket.on('error', (err: Error) => {
               safeResolve({
                 success: false,
                 error: this.sanitizeErrorMessage(
-                  err?.message || 'IMAP socket connection error',
+                  err.message || 'IMAP socket connection error',
                 ),
               });
             });
-          } catch (connectErr: any) {
+          } catch (connectErr: unknown) {
             safeResolve({
               success: false,
               error: this.sanitizeErrorMessage(
-                connectErr?.message || 'Failed to initialize IMAP connection',
+                getErrorMessage(connectErr) ||
+                  'Failed to initialize IMAP connection',
               ),
             });
           }
         },
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err);
       this.logger.warn(
-        `IMAP verification failed for ${params.host}:${params.port}: ${err?.message || err}`,
+        `IMAP verification failed for ${params.host}:${params.port}: ${msg}`,
       );
       return {
         success: false,
         error: this.sanitizeErrorMessage(
-          err?.message || 'IMAP connection verification failed',
+          msg || 'IMAP connection verification failed',
         ),
       };
     }

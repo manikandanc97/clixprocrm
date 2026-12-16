@@ -15,6 +15,12 @@ import {
 import { UserStatus } from '@prisma/client';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
+import {
+  assertAuthenticatedRequest,
+  getRequestIp,
+  getRequestUserAgent,
+  type SuperAdminRequest,
+} from '../../common/types/request.types';
 import { parsePaginationParams } from '../../common/utils/pagination.util';
 import { PlatformUsersService } from '../services/platform-users.service';
 
@@ -61,7 +67,7 @@ export class PlatformUsersController {
 
   @Patch(':id/status')
   async updateUserStatus(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Param('id') id: string,
     @Body() body: { status: UserStatus },
   ) {
@@ -78,10 +84,12 @@ export class PlatformUsersController {
       );
     }
 
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const data = await this.usersService.updateUserStatus(
       id,
       body.status,
-      req.user.id,
+      actorId,
     );
     return {
       success: true,
@@ -92,7 +100,7 @@ export class PlatformUsersController {
 
   @Post('transfer-super-admin')
   async transferSuperAdmin(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Body() body: { targetUserId: string },
   ) {
     if (!body.targetUserId || typeof body.targetUserId !== 'string') {
@@ -102,12 +110,14 @@ export class PlatformUsersController {
       );
     }
 
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const data = await this.usersService.transferSuperAdmin(
       body.targetUserId,
-      req.user.id,
+      actorId,
       {
-        ip: req.ip || req.headers?.['x-forwarded-for'],
-        userAgent: req.headers?.['user-agent'],
+        ip: getRequestIp(req),
+        userAgent: getRequestUserAgent(req),
       },
     );
 
@@ -120,7 +130,7 @@ export class PlatformUsersController {
 
   @Patch(':id/super-admin')
   async toggleSuperAdmin(
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
     @Param('id') id: string,
     @Body() body: { isSuperAdmin: boolean },
   ) {
@@ -131,13 +141,15 @@ export class PlatformUsersController {
       );
     }
 
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
     const data = await this.usersService.toggleSuperAdmin(
       id,
       body.isSuperAdmin,
-      req.user.id,
+      actorId,
       {
-        ip: req.ip || req.headers?.['x-forwarded-for'],
-        userAgent: req.headers?.['user-agent'],
+        ip: getRequestIp(req),
+        userAgent: getRequestUserAgent(req),
       },
     );
     return {
@@ -148,10 +160,12 @@ export class PlatformUsersController {
   }
 
   @Delete(':id')
-  async deleteUser(@Req() req: any, @Param('id') id: string) {
-    const data = await this.usersService.deleteUser(id, req.user.id, {
-      ip: req.ip || req.headers?.['x-forwarded-for'],
-      userAgent: req.headers?.['user-agent'],
+  async deleteUser(@Req() req: SuperAdminRequest, @Param('id') id: string) {
+    assertAuthenticatedRequest(req);
+    const actorId = req.user.id || req.user.sub || '';
+    const data = await this.usersService.deleteUser(id, actorId, {
+      ip: getRequestIp(req),
+      userAgent: getRequestUserAgent(req),
     });
     return {
       success: true,

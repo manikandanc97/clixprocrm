@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { getErrorMessage } from '../types/error.types';
 import { BillingGatewayService } from '../billing/billing-gateway.service';
 import { PaymentOrderResult } from '../billing/payment-gateway.interface';
 import {
@@ -66,9 +67,9 @@ export class SubscriptionEntitlementService {
       if (dbPlan) {
         return mapDbPlanToDefinition(dbPlan);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.debug(
-        `Failed to fetch dynamic plan '${cleanId}' from database, using fallback: ${err.message}`,
+        `Failed to fetch dynamic plan '${cleanId}' from database, using fallback: ${getErrorMessage(err)}`,
       );
     }
 
@@ -91,9 +92,9 @@ export class SubscriptionEntitlementService {
       if (dbPlans && dbPlans.length > 0) {
         return dbPlans.map((dbPlan) => mapDbPlanToDefinition(dbPlan));
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `Failed to load database plans, falling back to static constants: ${err.message}`,
+        `Failed to load database plans, falling back to static constants: ${getErrorMessage(err)}`,
       );
     }
 
@@ -350,9 +351,9 @@ export class SubscriptionEntitlementService {
           customerEmail = user.email || undefined;
           customerPhone = user.phone || undefined;
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.logger.debug(
-          `Could not load user details for prefill: ${err.message}`,
+          `Could not load user details for prefill: ${getErrorMessage(err)}`,
         );
       }
     }
@@ -478,6 +479,7 @@ export class SubscriptionEntitlementService {
     billingCycle: 'monthly' | 'annual',
     _userId?: string,
   ) {
+    void _userId;
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
       select: { id: true, plan: true, type: true, isPlatformTenant: true },
@@ -520,6 +522,7 @@ export class SubscriptionEntitlementService {
     billingCycle: 'monthly' | 'annual' = 'monthly',
     _seats?: number,
   ) {
+    void _seats;
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
       select: { id: true, plan: true, type: true, isPlatformTenant: true },
@@ -759,11 +762,12 @@ export class SubscriptionEntitlementService {
         seats: inv.seats,
         amount: Number(inv.totalAmount || 0),
         currency: inv.currency,
-        status: (inv.paymentStatus === 'PAID'
-          ? 'PAID'
-          : inv.status === 'PAID'
-            ? 'PAID'
-            : 'PENDING') as any,
+        status:
+          inv.paymentStatus === 'PAID'
+            ? ('PAID' as const)
+            : inv.status === 'PAID'
+              ? ('PAID' as const)
+              : ('PENDING' as const),
         downloadUrl: inv.pdfUrl,
       }));
     }

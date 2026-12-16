@@ -9,7 +9,18 @@ import { AiEntitlementService } from '../ai-entitlement.service';
 
 describe('AiEntitlementService Enterprise Subscription Architecture Suite', () => {
   let entitlementService: AiEntitlementService;
-  let prismaMock: any;
+  let prismaMock: {
+    platformConfig: { findUnique: jest.Mock };
+    tenant: { findUnique: jest.Mock };
+    plan: { findUnique: jest.Mock; findMany: jest.Mock };
+    aiModel: {
+      findUnique: jest.Mock;
+      findFirst: jest.Mock;
+      findMany: jest.Mock;
+    };
+    planAiEntitlement: { findMany: jest.Mock };
+    aiUsageLog: { aggregate: jest.Mock; create: jest.Mock };
+  };
 
   beforeEach(async () => {
     prismaMock = {

@@ -6,6 +6,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
+import {
+  invalidatePlatformConfigCacheAsync,
+  invalidateSessionCacheAsync,
+  invalidateTokenUserCacheAsync,
+} from '../../auth/supabase.guard';
+import {
+  invalidateTenantAuthCacheAsync,
+  invalidateUserTenantCacheAsync,
+} from '../../auth/tenant.guard';
 import { AuditLoggerService } from '../../common/audit/audit-logger.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -97,11 +106,12 @@ export class EmergencySecurityService {
     });
 
     try {
-      const {
-        invalidateTokenUserCacheAsync,
-      } = require('../../auth/supabase.guard');
       await invalidateTokenUserCacheAsync(userId);
-    } catch (_) {}
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Cache invalidation warning for user ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     return {
       success: true,
@@ -142,14 +152,14 @@ export class EmergencySecurityService {
     }
 
     // Idempotency: check if already locked
-    if ((user as any).securityStatus === 'LOCKED') {
+    if (user.securityStatus === 'LOCKED') {
       return { success: true, message: `User ${user.email} is already locked` };
     }
 
     // Update securityStatus & revoke sessions
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).user.update({
+      await tx.user.update({
         where: { id: userId },
         data: { securityStatus: 'LOCKED' },
       });
@@ -177,17 +187,15 @@ export class EmergencySecurityService {
     });
 
     try {
-      const {
-        invalidateTokenUserCacheAsync,
-      } = require('../../auth/supabase.guard');
-      const {
-        invalidateUserTenantCacheAsync,
-      } = require('../../auth/tenant.guard');
       await Promise.all([
         invalidateTokenUserCacheAsync(userId),
         invalidateUserTenantCacheAsync(userId),
       ]);
-    } catch (_) {}
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Cache invalidation warning for user ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     this.logger.warn(
       `User ${user.email} (${userId}) LOCKED by Super Admin ${actorId}: ${reason}`,
@@ -213,12 +221,12 @@ export class EmergencySecurityService {
       throw new NotFoundException(`User ${userId} not found`);
     }
 
-    if ((user as any).securityStatus === 'ACTIVE') {
+    if (user.securityStatus === 'ACTIVE') {
       return { success: true, message: `User ${user.email} is already active` };
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).user.update({
+      await tx.user.update({
         where: { id: userId },
         data: { securityStatus: 'ACTIVE' },
       });
@@ -241,17 +249,15 @@ export class EmergencySecurityService {
     });
 
     try {
-      const {
-        invalidateTokenUserCacheAsync,
-      } = require('../../auth/supabase.guard');
-      const {
-        invalidateUserTenantCacheAsync,
-      } = require('../../auth/tenant.guard');
       await Promise.all([
         invalidateTokenUserCacheAsync(userId),
         invalidateUserTenantCacheAsync(userId),
       ]);
-    } catch (_) {}
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Cache invalidation warning for user ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     this.logger.log(
       `User ${user.email} (${userId}) UNLOCKED by Super Admin ${actorId}: ${reason}`,
@@ -276,7 +282,7 @@ export class EmergencySecurityService {
 
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).user.update({
+      await tx.user.update({
         where: { id: userId },
         data: { mustResetPassword: true },
       });
@@ -304,11 +310,12 @@ export class EmergencySecurityService {
     });
 
     try {
-      const {
-        invalidateSessionCacheAsync,
-      } = require('../../auth/supabase.guard');
       await invalidateSessionCacheAsync(undefined, userId);
-    } catch (_) {}
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Session cache invalidation warning for user ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     this.logger.warn(
       `Password reset forced for ${user.email} (${userId}) by Super Admin ${actorId}: ${reason}`,
@@ -346,7 +353,7 @@ export class EmergencySecurityService {
       throw new NotFoundException(`Tenant ${tenantId} not found`);
     }
 
-    if ((tenant as any).securityStatus === 'LOCKED') {
+    if (tenant.securityStatus === 'LOCKED') {
       return {
         success: true,
         message: `Tenant ${tenant.name} is already locked`,
@@ -355,7 +362,7 @@ export class EmergencySecurityService {
 
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).tenant.update({
+      await tx.tenant.update({
         where: { id: tenantId },
         data: { securityStatus: 'LOCKED' },
       });
@@ -393,11 +400,12 @@ export class EmergencySecurityService {
     });
 
     try {
-      const {
-        invalidateTenantAuthCacheAsync,
-      } = require('../../auth/tenant.guard');
       await invalidateTenantAuthCacheAsync(tenantId);
-    } catch (_) {}
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Tenant cache invalidation warning for ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     this.logger.warn(
       `Tenant ${tenant.name} (${tenantId}) LOCKED by Super Admin ${actorId}: ${reason}`,
@@ -425,7 +433,7 @@ export class EmergencySecurityService {
       throw new NotFoundException(`Tenant ${tenantId} not found`);
     }
 
-    if ((tenant as any).securityStatus === 'ACTIVE') {
+    if (tenant.securityStatus === 'ACTIVE') {
       return {
         success: true,
         message: `Tenant ${tenant.name} is already active`,
@@ -433,7 +441,7 @@ export class EmergencySecurityService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).tenant.update({
+      await tx.tenant.update({
         where: { id: tenantId },
         data: { securityStatus: 'ACTIVE' },
       });
@@ -456,11 +464,12 @@ export class EmergencySecurityService {
     });
 
     try {
-      const {
-        invalidateTenantAuthCacheAsync,
-      } = require('../../auth/tenant.guard');
       await invalidateTenantAuthCacheAsync(tenantId);
-    } catch (_) {}
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Tenant cache invalidation warning for ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     this.logger.log(
       `Tenant ${tenant.name} (${tenantId}) UNLOCKED by Super Admin ${actorId}: ${reason}`,
@@ -510,7 +519,7 @@ export class EmergencySecurityService {
 
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).platformSecurityState.update({
+      await tx.platformSecurityState.update({
         where: { id: 'global' },
         data: {
           emergencyMode: true,
@@ -537,11 +546,12 @@ export class EmergencySecurityService {
     });
 
     try {
-      const {
-        invalidatePlatformConfigCacheAsync,
-      } = require('../../auth/supabase.guard');
       await invalidatePlatformConfigCacheAsync();
-    } catch (_) {}
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Platform config cache invalidation warning: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     this.logger.error(
       `[CRITICAL] PLATFORM EMERGENCY MODE ENABLED by Super Admin ${actorId}: ${reason}`,
@@ -569,7 +579,7 @@ export class EmergencySecurityService {
 
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
-      await (tx as any).platformSecurityState.update({
+      await tx.platformSecurityState.update({
         where: { id: 'global' },
         data: {
           emergencyMode: false,
@@ -594,11 +604,12 @@ export class EmergencySecurityService {
     });
 
     try {
-      const {
-        invalidatePlatformConfigCacheAsync,
-      } = require('../../auth/supabase.guard');
       await invalidatePlatformConfigCacheAsync();
-    } catch (_) {}
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Platform config cache invalidation warning: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     this.logger.log(
       `Platform emergency mode DISABLED by Super Admin ${actorId}: ${reason}`,

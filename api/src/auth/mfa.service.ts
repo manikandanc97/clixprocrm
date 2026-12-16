@@ -4,8 +4,9 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '@supabase/supabase-js';
 import * as crypto from 'crypto';
+import { getErrorMessage } from '../common/types/error.types';
 import { sanitizeAuditDetails } from '../common/utils/audit-sanitizer.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { invalidateGetMeCacheAsync } from './auth-profile-cache.util';
@@ -22,13 +23,35 @@ function generateRandomCode(): string {
   return `${bytes.slice(0, 4)}-${bytes.slice(4, 8)}`;
 }
 
+export interface MfaFactorDto {
+  id: string;
+  friendlyName: string;
+  factorType: string;
+  status: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+interface RawSupabaseFactor {
+  id: string;
+  friendly_name?: string;
+  friendlyName?: string;
+  factor_type?: string;
+  factorType?: string;
+  status: string;
+  created_at?: string;
+  createdAt?: string;
+  updated_at?: string;
+  updatedAt?: string;
+}
+
 @Injectable()
 export class MfaService {
   private readonly logger = new Logger(MfaService.name);
 
   constructor(private readonly prisma: PrismaService) {}
 
-  private getSupabaseAdminClient(): SupabaseClient {
+  private getSupabaseAdminClient() {
     const supabaseUrl = process.env.SUPABASE_URL;
     const supabaseKey =
       process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
@@ -44,7 +67,7 @@ export class MfaService {
 
   async getMfaStatus(userId: string, tenantId?: string) {
     const supabaseAdmin = this.getSupabaseAdminClient();
-    let factors: any[] = [];
+    let factors: MfaFactorDto[] = [];
     let hasVerifiedFactor = false;
 
     try {
@@ -52,7 +75,7 @@ export class MfaService {
         userId,
       });
       if (!error && data?.factors) {
-        factors = data.factors.map((f: any) => ({
+        factors = (data.factors as RawSupabaseFactor[]).map((f) => ({
           id: f.id,
           friendlyName:
             f.friendly_name || f.friendlyName || 'TOTP Authenticator',
@@ -63,9 +86,9 @@ export class MfaService {
         }));
         hasVerifiedFactor = factors.some((f) => f.status === 'verified');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Failed to list MFA factors for user ${userId}: ${err?.message || err}`,
+        `Failed to list MFA factors for user ${userId}: ${getErrorMessage(err)}`,
       );
     }
 
@@ -247,9 +270,9 @@ export class MfaService {
           }
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `Error deleting MFA factors in Supabase Admin: ${err?.message || err}`,
+        `Error deleting MFA factors in Supabase Admin: ${getErrorMessage(err)}`,
       );
       throw new BadRequestException(
         'Failed to disable MFA factors in authentication provider',
@@ -291,7 +314,7 @@ export class MfaService {
   async recordAuditEvent(
     userId: string,
     event: 'MFA_ENROLLED' | 'MFA_VERIFIED' | 'MFA_CHALLENGE_FAILED',
-    details: Record<string, any> = {},
+    details: Record<string, unknown> = {},
     tenantId?: string,
     reqIp?: string,
     userAgent?: string,
@@ -322,16 +345,19 @@ export class MfaService {
           userId,
         });
         const hasVerifiedFactor =
-          !error && data?.factors?.some((f: any) => f.status === 'verified');
+          !error &&
+          (data?.factors as RawSupabaseFactor[] | undefined)?.some(
+            (f) => f.status === 'verified',
+          );
         if (!hasVerifiedFactor) {
           throw new BadRequestException(
             'Cannot record MFA_ENROLLED: No verified MFA factor found for user',
           );
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (err instanceof BadRequestException) throw err;
         this.logger.warn(
-          `Supabase factor check note during MFA_ENROLLED audit: ${err?.message || err}`,
+          `Supabase factor check note during MFA_ENROLLED audit: ${getErrorMessage(err)}`,
         );
       }
     }

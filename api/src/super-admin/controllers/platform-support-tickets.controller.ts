@@ -15,6 +15,10 @@ import { SupportTicketPriority, SupportTicketStatus } from '@prisma/client';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
 import {
+  assertAuthenticatedRequest,
+  type SuperAdminRequest,
+} from '../../common/types/request.types';
+import {
   PlatformSupportTicketsService,
   TicketListQueryDto,
 } from '../services/platform-support-tickets.service';
@@ -57,12 +61,13 @@ export class PlatformSupportTicketsController {
   async addReply(
     @Param('id') id: string,
     @Body() body: { message: string; isInternal?: boolean },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     if (!body?.message || !body.message.trim()) {
       throw new BadRequestException('Message content cannot be empty');
     }
-    const adminUserId = req.user.id;
+    assertAuthenticatedRequest(req);
+    const adminUserId = req.user.id || req.user.sub || '';
     const ticket = await this.supportTicketsService.addReplyOrNote(
       id,
       adminUserId,
@@ -79,7 +84,7 @@ export class PlatformSupportTicketsController {
   async updateStatus(
     @Param('id') id: string,
     @Body() body: { status: SupportTicketStatus },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
     const validStatuses = Object.values(SupportTicketStatus);
     if (!body?.status || !validStatuses.includes(body.status)) {
@@ -87,7 +92,8 @@ export class PlatformSupportTicketsController {
         `Invalid status. Must be one of: ${validStatuses.join(', ')}`,
       );
     }
-    const adminUserId = req.user.id;
+    assertAuthenticatedRequest(req);
+    const adminUserId = req.user.id || req.user.sub || '';
     const ticket = await this.supportTicketsService.updateTicketStatus(
       id,
       adminUserId,
@@ -103,9 +109,10 @@ export class PlatformSupportTicketsController {
   async assignTicket(
     @Param('id') id: string,
     @Body() body: { assignedToId: string | null },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
-    const adminUserId = req.user.id;
+    assertAuthenticatedRequest(req);
+    const adminUserId = req.user.id || req.user.sub || '';
     const ticket = await this.supportTicketsService.assignTicket(
       id,
       adminUserId,
@@ -128,9 +135,10 @@ export class PlatformSupportTicketsController {
       priority?: SupportTicketPriority;
       status?: SupportTicketStatus;
     },
-    @Req() req: any,
+    @Req() req: SuperAdminRequest,
   ) {
-    const adminUserId = req.user.id;
+    assertAuthenticatedRequest(req);
+    const adminUserId = req.user.id || req.user.sub || '';
     const ticket = await this.supportTicketsService.updateTicketDetails(
       id,
       adminUserId,
@@ -143,8 +151,9 @@ export class PlatformSupportTicketsController {
   }
 
   @Delete('tickets/:id')
-  async deleteTicket(@Param('id') id: string, @Req() req: any) {
-    const adminUserId = req.user.id;
+  async deleteTicket(@Param('id') id: string, @Req() req: SuperAdminRequest) {
+    assertAuthenticatedRequest(req);
+    const adminUserId = req.user.id || req.user.sub || '';
     const result = await this.supportTicketsService.deleteTicket(
       id,
       adminUserId,

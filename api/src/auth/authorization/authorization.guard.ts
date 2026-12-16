@@ -6,6 +6,11 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import {
+  RequestWithContext,
+  getRequestIp,
+  getRequestUserAgent,
+} from '../../common/types/request.types';
 import { UserAuthContext } from './authorization-types';
 import {
   PERMISSION_REQUIREMENT_KEY,
@@ -37,7 +42,7 @@ export class AuthorizationGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<RequestWithContext>();
     const user = request.user;
     const tenantId = request.tenantId;
 
@@ -46,15 +51,25 @@ export class AuthorizationGuard implements CanActivate {
     }
 
     const userContext: UserAuthContext = {
-      userId: user.id || user.sub,
+      userId: user.id || user.sub || '',
       tenantId: tenantId,
       isSuperAdmin: !!request.isSuperAdmin,
       isOrgOwner: !!request.isOrgOwner,
       roleName: request.userRole?.name,
-      roles: request.userRole ? [request.userRole] : [],
+      roles: request.userRole
+        ? [
+            {
+              id: request.userRole.id ?? '',
+              name: request.userRole.name,
+              isSystem: request.userRole.isSystem ?? false,
+              isActive: request.userRole.isActive ?? true,
+              permissions: request.userRole.permissions,
+            },
+          ]
+        : [],
       branchId: request.branchId || null,
-      ipAddress: request.ip,
-      userAgent: request.headers?.['user-agent'],
+      ipAddress: getRequestIp(request),
+      userAgent: getRequestUserAgent(request),
     };
 
     // 1. Check Owner requirement
@@ -70,9 +85,14 @@ export class AuthorizationGuard implements CanActivate {
     // 2. Check Permission requirement
     if (permRequirement) {
       // Build record context if route params have id and service-level record check is not deferred
+      const params =
+        typeof request.params === 'object' && request.params !== null
+          ? (request.params as Record<string, unknown>)
+          : undefined;
+      const recordId = typeof params?.id === 'string' ? params.id : undefined;
       const recordContext =
-        request.params?.id && !permRequirement.skipRecordCheck
-          ? { id: request.params.id, tenantId }
+        recordId && !permRequirement.skipRecordCheck
+          ? { id: recordId, tenantId }
           : undefined;
 
       const isAllowed = await this.authService.can(

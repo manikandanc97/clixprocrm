@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
-  CANONICAL_PLANS,
   getPlanDefinition,
   normalizePlanId,
 } from '../../common/plans/plan-definitions.constant';
@@ -649,7 +648,9 @@ export class PlatformBillingService {
         userId,
         action: 'PLATFORM_BILLING_CONFIG_UPDATED',
         module: 'PLATFORM_BILLING',
-        details: JSON.parse(JSON.stringify({ ...dto })),
+        details: JSON.parse(
+          JSON.stringify({ ...dto }),
+        ) as Prisma.InputJsonValue,
       },
     });
 

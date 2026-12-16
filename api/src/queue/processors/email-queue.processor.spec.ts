@@ -1,13 +1,17 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { Job } from 'bullmq';
+import type { InboundEmailService } from '../../email/services/inbound-email.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { EMAIL_JOB_NAMES } from '../interfaces/email-jobs';
+import {
+  EMAIL_JOB_NAMES,
+  type EmailJobPayload,
+} from '../interfaces/email-jobs';
 import { EmailQueueProcessor } from './email-queue.processor';
 
 describe('EmailQueueProcessor Suite', () => {
   let processor: EmailQueueProcessor;
-  let mockPrisma: any;
-  let mockTransporter: any;
+  let mockPrisma: { withTenantContext: jest.Mock };
+  let mockTransporter: { sendMail: jest.Mock };
 
   beforeEach(async () => {
     mockTransporter = {
@@ -17,20 +21,24 @@ describe('EmailQueueProcessor Suite', () => {
     };
 
     mockPrisma = {
-      withTenantContext: jest.fn().mockImplementation((context, callback) => {
-        return callback({
-          invoice: {
-            findFirst: jest.fn(),
-            update: jest.fn(),
+      withTenantContext: jest
+        .fn()
+        .mockImplementation(
+          (_context: unknown, callback: (tx: unknown) => unknown) => {
+            return callback({
+              invoice: {
+                findFirst: jest.fn(),
+                update: jest.fn(),
+              },
+              payment: {
+                findFirst: jest.fn(),
+              },
+              timelineEvent: {
+                create: jest.fn().mockResolvedValue({ id: 'evt-1' }),
+              },
+            });
           },
-          payment: {
-            findFirst: jest.fn(),
-          },
-          timelineEvent: {
-            create: jest.fn().mockResolvedValue({ id: 'evt-1' }),
-          },
-        });
-      }),
+        ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -45,7 +53,9 @@ describe('EmailQueueProcessor Suite', () => {
 
     processor = module.get<EmailQueueProcessor>(EmailQueueProcessor);
     // Replace private transporter for controlled tests
-    (processor as any).transporter = mockTransporter;
+    (
+      processor as unknown as { transporter: typeof mockTransporter }
+    ).transporter = mockTransporter;
   });
 
   describe('Security Alert Job Handler', () => {
@@ -64,19 +74,24 @@ describe('EmailQueueProcessor Suite', () => {
           operatingSystem: 'macOS',
           ipAddress: '10.0.0.1',
         },
-      } as Job;
+      } as unknown as Job<EmailJobPayload>;
 
       process.env.SMTP_HOST = 'smtp.test.com';
       process.env.SMTP_USER = 'smtp-user';
 
-      const result = await processor.process(mockJob);
+      const result = (await processor.process(mockJob)) as {
+        success?: boolean;
+        skipped?: boolean;
+        message?: string;
+        messagesProcessed?: number;
+      };
 
       expect(result.success).toBe(true);
       expect(mockTransporter.sendMail).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'security@example.com',
           subject: 'New sign-in detected on your ClixProCRM account',
-          html: expect.stringContaining('macOS'),
+          html: expect.stringContaining('macOS') as unknown,
         }),
       );
     });
@@ -94,9 +109,14 @@ describe('EmailQueueProcessor Suite', () => {
           browser: 'Chrome',
           operatingSystem: 'Windows',
         },
-      } as Job;
+      } as unknown as Job<EmailJobPayload>;
 
-      const result = await processor.process(mockJob);
+      const result = (await processor.process(mockJob)) as {
+        success?: boolean;
+        skipped?: boolean;
+        message?: string;
+        messagesProcessed?: number;
+      };
       expect(result.skipped).toBe(true);
       expect(mockTransporter.sendMail).not.toHaveBeenCalled();
     });
@@ -117,7 +137,7 @@ describe('EmailQueueProcessor Suite', () => {
       };
 
       mockPrisma.withTenantContext.mockImplementation(
-        async (ctx: any, cb: any) => {
+        (ctx: { tenantId?: string }, cb: (tx: unknown) => unknown) => {
           expect(ctx.tenantId).toBe('tenant-inv-1');
           return cb({
             invoice: {
@@ -146,22 +166,27 @@ describe('EmailQueueProcessor Suite', () => {
             message: 'Please pay within 15 days.',
           },
         },
-      } as Job;
+      } as unknown as Job<EmailJobPayload>;
 
-      const result = await processor.process(mockJob);
+      const result = (await processor.process(mockJob)) as {
+        success?: boolean;
+        skipped?: boolean;
+        message?: string;
+        messagesProcessed?: number;
+      };
       expect(result.success).toBe(true);
       expect(result.message).toContain('jane@client.com');
       expect(mockTransporter.sendMail).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'jane@client.com',
-          html: expect.stringContaining('INV-2026-001'),
+          html: expect.stringContaining('INV-2026-001') as unknown,
         }),
       );
     });
 
     it('should handle non-existent invoice gracefully', async () => {
       mockPrisma.withTenantContext.mockImplementation(
-        async (ctx: any, cb: any) => {
+        (_ctx: unknown, cb: (tx: unknown) => unknown) => {
           return cb({
             invoice: {
               findFirst: jest.fn().mockResolvedValue(null),
@@ -180,9 +205,14 @@ describe('EmailQueueProcessor Suite', () => {
           timestamp: new Date().toISOString(),
           invoiceId: 'non-existent',
         },
-      } as Job;
+      } as unknown as Job<EmailJobPayload>;
 
-      const result = await processor.process(mockJob);
+      const result = (await processor.process(mockJob)) as {
+        success?: boolean;
+        skipped?: boolean;
+        message?: string;
+        messagesProcessed?: number;
+      };
       expect(result.success).toBe(false);
       expect(result.message).toBe('Invoice not found');
     });
@@ -204,7 +234,7 @@ describe('EmailQueueProcessor Suite', () => {
       };
 
       mockPrisma.withTenantContext.mockImplementation(
-        async (ctx: any, cb: any) => {
+        (ctx: { tenantId?: string }, cb: (tx: unknown) => unknown) => {
           expect(ctx.tenantId).toBe('tenant-pay-1');
           return cb({
             payment: {
@@ -227,9 +257,14 @@ describe('EmailQueueProcessor Suite', () => {
           timestamp: new Date().toISOString(),
           paymentId: 'pay-789',
         },
-      } as Job;
+      } as unknown as Job<EmailJobPayload>;
 
-      const result = await processor.process(mockJob);
+      const result = (await processor.process(mockJob)) as {
+        success?: boolean;
+        skipped?: boolean;
+        message?: string;
+        messagesProcessed?: number;
+      };
       expect(result.success).toBe(true);
       expect(result.message).toContain('payer@company.com');
     });
@@ -256,16 +291,21 @@ describe('EmailQueueProcessor Suite', () => {
           },
           attachmentsCount: 1,
         },
-      } as Job;
+      } as unknown as Job<EmailJobPayload>;
 
       process.env.SUPPORT_EMAIL = 'support-desk@clixprocrm.com';
 
-      const result = await processor.process(mockJob);
+      const result = (await processor.process(mockJob)) as {
+        success?: boolean;
+        skipped?: boolean;
+        message?: string;
+        messagesProcessed?: number;
+      };
       expect(result.success).toBe(true);
       expect(mockTransporter.sendMail).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'support-desk@clixprocrm.com',
-          html: expect.stringContaining('&lt;script&gt;alert'),
+          html: expect.stringContaining('&lt;script&gt;alert') as unknown,
         }),
       );
     });
@@ -282,8 +322,8 @@ describe('EmailQueueProcessor Suite', () => {
       };
 
       const processorWithInbound = new EmailQueueProcessor(
-        mockPrisma,
-        mockInboundService as any,
+        mockPrisma as unknown as PrismaService,
+        mockInboundService as unknown as InboundEmailService,
       );
 
       const mockJob = {
@@ -296,9 +336,12 @@ describe('EmailQueueProcessor Suite', () => {
           correlationId: 'corr-sync-1',
           timestamp: new Date().toISOString(),
         },
-      } as Job;
+      } as unknown as Job<EmailJobPayload>;
 
-      const result = await processorWithInbound.process(mockJob);
+      const result = (await processorWithInbound.process(mockJob)) as {
+        success?: boolean;
+        messagesProcessed?: number;
+      };
       expect(result.success).toBe(true);
       expect(result.messagesProcessed).toBe(3);
       expect(mockInboundService.processSyncInboxJob).toHaveBeenCalledWith(
@@ -323,7 +366,7 @@ describe('EmailQueueProcessor Suite', () => {
           timestamp: new Date().toISOString(),
           invoiceId: 'inv-err',
         },
-      } as Job;
+      } as unknown as Job<EmailJobPayload>;
 
       await expect(processor.process(mockJob)).rejects.toThrow(
         'Database connection reset during query',

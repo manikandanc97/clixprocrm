@@ -3,6 +3,10 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../../common/types/request.types';
 import { UpdateInvoiceSettingsDto } from '../dto/enterprise-invoice.dto';
 import { InvoiceSettingsService } from '../services/invoice-settings.service';
 
@@ -13,7 +17,8 @@ export class InvoiceSettingsController {
 
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES', 'EMPLOYEE')
-  async getSettings(@Req() req: any) {
+  async getSettings(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const settings = await this.settingsService.getSettings(req.tenantId);
     return { success: true, data: settings };
   }
@@ -21,12 +26,13 @@ export class InvoiceSettingsController {
   @Put()
   @Roles('ADMIN', 'MANAGER')
   async updateSettings(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Body() body: UpdateInvoiceSettingsDto,
   ) {
+    assertTenantRequest(req);
     const settings = await this.settingsService.updateSettings(
       req.tenantId,
-      req.user.sub,
+      req.user.sub || req.user.id || '',
       body,
     );
     return { success: true, data: settings };

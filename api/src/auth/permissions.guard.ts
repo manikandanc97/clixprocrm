@@ -5,6 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { RequestWithContext } from '../common/types/request.types';
 import { PERMISSIONS_KEY } from './permissions.decorator';
 
 @Injectable()
@@ -21,7 +22,7 @@ export class PermissionsGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<RequestWithContext>();
     if (request.isSuperAdmin || request.isOrgOwner) {
       return true;
     }
@@ -90,7 +91,7 @@ export class PermissionsGuard implements CanActivate {
     };
 
     const hasPermission = userRole.permissions?.some(
-      (p: any) =>
+      (p) =>
         p.hasAccess &&
         requiredPermissions.some((reqPerm) =>
           matchesPermission(reqPerm, p.module),

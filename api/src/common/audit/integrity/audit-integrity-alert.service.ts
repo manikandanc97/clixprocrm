@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Redis } from '@upstash/redis';
+import { getErrorMessage } from '../../types/error.types';
 
 export type AuditAlertType =
   | 'AUDIT_CHAIN_BROKEN'
@@ -17,7 +18,7 @@ export interface AuditIntegrityAlert {
   recordId?: string | null;
   severity: 'WARNING' | 'CRITICAL';
   details: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 @Injectable()
@@ -42,9 +43,9 @@ export class AuditIntegrityAlertService {
           url: redisUrl,
           token: redisToken,
         });
-      } catch (err: any) {
+      } catch (err: unknown) {
         this.logger.warn(
-          `Redis client initialization failed for alert deduplication: ${err?.message || err}`,
+          `Redis client initialization failed for alert deduplication: ${getErrorMessage(err)}`,
         );
       }
     }
@@ -70,9 +71,9 @@ export class AuditIntegrityAlertService {
           );
           return false; // Alert suppressed by deduplication
         }
-      } catch (redisErr: any) {
+      } catch (redisErr: unknown) {
         this.logger.warn(
-          `Alert deduplication check failed: ${redisErr?.message || redisErr}. Emitting alert directly.`,
+          `Alert deduplication check failed: ${getErrorMessage(redisErr)}. Emitting alert directly.`,
         );
       }
     }

@@ -141,7 +141,9 @@ describe('BrandingService', () => {
   });
 
   describe('persistRawMedia', () => {
-    let mockSupabase: any;
+    let mockSupabase: {
+      storage: { listBuckets: jest.Mock; from: jest.Mock };
+    };
 
     beforeEach(() => {
       mockSupabase = {
@@ -158,7 +160,12 @@ describe('BrandingService', () => {
           }),
         },
       };
-      (service as any).getSupabase = jest.fn().mockReturnValue(mockSupabase);
+      jest
+        .spyOn(
+          service as unknown as { getSupabase: () => unknown },
+          'getSupabase',
+        )
+        .mockReturnValue(mockSupabase);
     });
 
     it('should validate and persist raw image buffer to Supabase storage staging path', async () => {
@@ -204,7 +211,12 @@ describe('BrandingService', () => {
   });
 
   describe('processPersistedLogo', () => {
-    let mockSupabase: any;
+    let mockSupabase: {
+      storage: {
+        listBuckets: jest.Mock;
+        from: jest.Mock;
+      };
+    };
     let validPngBuffer: Buffer;
 
     beforeEach(async () => {
@@ -228,10 +240,12 @@ describe('BrandingService', () => {
           from: jest.fn().mockReturnValue({
             download: jest.fn().mockResolvedValue({
               data: {
-                arrayBuffer: async () =>
-                  validPngBuffer.buffer.slice(
-                    validPngBuffer.byteOffset,
-                    validPngBuffer.byteOffset + validPngBuffer.byteLength,
+                arrayBuffer: () =>
+                  Promise.resolve(
+                    validPngBuffer.buffer.slice(
+                      validPngBuffer.byteOffset,
+                      validPngBuffer.byteOffset + validPngBuffer.byteLength,
+                    ),
                   ),
               },
               error: null,
@@ -249,7 +263,12 @@ describe('BrandingService', () => {
           }),
         },
       };
-      (service as any).getSupabase = jest.fn().mockReturnValue(mockSupabase);
+      jest
+        .spyOn(
+          service as unknown as { getSupabase: () => unknown },
+          'getSupabase',
+        )
+        .mockReturnValue(mockSupabase);
     });
 
     it('should download raw image, optimize to WebP, extract color, upload, and cleanup staging', async () => {
@@ -270,7 +289,10 @@ describe('BrandingService', () => {
     });
 
     it('should throw if raw download fails', async () => {
-      mockSupabase.storage.from().download.mockResolvedValueOnce({
+      const bucketClient = mockSupabase.storage.from() as {
+        download: jest.Mock;
+      };
+      bucketClient.download.mockResolvedValueOnce({
         data: null,
         error: { message: 'Object not found' },
       });
@@ -297,7 +319,12 @@ describe('BrandingService', () => {
           }),
         },
       };
-      (service as any).getSupabase = jest.fn().mockReturnValue(mockSupabase);
+      jest
+        .spyOn(
+          service as unknown as { getSupabase: () => unknown },
+          'getSupabase',
+        )
+        .mockReturnValue(mockSupabase);
 
       const url = service.getPublicLogoUrl('tenant-xyz');
       expect(url).toMatch(
@@ -319,7 +346,12 @@ describe('BrandingService', () => {
           }),
         },
       };
-      (service as any).getSupabase = jest.fn().mockReturnValue(mockSupabase);
+      jest
+        .spyOn(
+          service as unknown as { getSupabase: () => unknown },
+          'getSupabase',
+        )
+        .mockReturnValue(mockSupabase);
 
       const buffer = await sharp({
         create: {
@@ -354,7 +386,12 @@ describe('BrandingService', () => {
   });
 
   describe('processPersistedAvatar', () => {
-    let mockSupabase: any;
+    let mockSupabase: {
+      storage: {
+        listBuckets: jest.Mock;
+        from: jest.Mock;
+      };
+    };
     let sampleAvatarPng: Buffer;
 
     beforeEach(async () => {
@@ -395,7 +432,12 @@ describe('BrandingService', () => {
           }),
         },
       };
-      (service as any).getSupabase = jest.fn().mockReturnValue(mockSupabase);
+      jest
+        .spyOn(
+          service as unknown as { getSupabase: () => unknown },
+          'getSupabase',
+        )
+        .mockReturnValue(mockSupabase);
     });
 
     it('should download raw avatar, optimize to WebP, upload, and cleanup staging', async () => {
@@ -415,7 +457,10 @@ describe('BrandingService', () => {
     });
 
     it('should throw if download fails', async () => {
-      mockSupabase.storage.from().download.mockResolvedValueOnce({
+      const bucketClient = mockSupabase.storage.from() as {
+        download: jest.Mock;
+      };
+      bucketClient.download.mockResolvedValueOnce({
         data: null,
         error: { message: 'File not found' },
       });
@@ -445,7 +490,12 @@ describe('BrandingService', () => {
           }),
         },
       };
-      (service as any).getSupabase = jest.fn().mockReturnValue(mockSupabase);
+      jest
+        .spyOn(
+          service as unknown as { getSupabase: () => unknown },
+          'getSupabase',
+        )
+        .mockReturnValue(mockSupabase);
 
       const url = service.getPublicAvatarUrl('usr-abc');
       expect(url).toMatch(

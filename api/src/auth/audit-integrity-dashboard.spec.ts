@@ -1,9 +1,17 @@
+import type { AuditDisasterRecoveryService } from '../common/audit/integrity/audit-dr.service';
+import type { AuditIntegrityMonitorService } from '../common/audit/integrity/audit-integrity-monitor.service';
 import { PlatformAuditIntegrityController } from '../super-admin/controllers/platform-audit-integrity.controller';
 
 describe('P3 Audit Integrity Dashboard & Controller Security Suite', () => {
   let controller: PlatformAuditIntegrityController;
-  let mockMonitorService: any;
-  let mockDrService: any;
+  let mockMonitorService: {
+    getSystemStatus: jest.Mock;
+    verifyRecent: jest.Mock;
+    runIntegrityVerification: jest.Mock;
+  };
+  let mockDrService: {
+    verifyAuditArchiveRestore: jest.Mock;
+  };
 
   beforeEach(() => {
     mockMonitorService = {
@@ -18,28 +26,32 @@ describe('P3 Audit Integrity Dashboard & Controller Security Suite', () => {
         status: 'HEALTHY',
         checkedRecords: 50,
       }),
-      runIntegrityVerification: jest.fn().mockImplementation(({ tenantId }) =>
-        Promise.resolve({
-          status: 'HEALTHY',
-          scope: tenantId ? `tenant:${tenantId}` : 'platform',
-          checkedRecords: 20,
-        }),
-      ),
+      runIntegrityVerification: jest
+        .fn()
+        .mockImplementation(({ tenantId }: { tenantId?: string }) =>
+          Promise.resolve({
+            status: 'HEALTHY',
+            scope: tenantId ? `tenant:${tenantId}` : 'platform',
+            checkedRecords: 20,
+          }),
+        ),
     };
 
     mockDrService = {
-      verifyAuditArchiveRestore: jest.fn().mockImplementation((recordId) =>
-        Promise.resolve({
-          restorable: true,
-          recordId,
-          reason: null,
-        }),
-      ),
+      verifyAuditArchiveRestore: jest
+        .fn()
+        .mockImplementation((recordId: string) =>
+          Promise.resolve({
+            restorable: true,
+            recordId,
+            reason: null,
+          }),
+        ),
     };
 
     controller = new PlatformAuditIntegrityController(
-      mockMonitorService,
-      mockDrService,
+      mockMonitorService as unknown as AuditIntegrityMonitorService,
+      mockDrService as unknown as AuditDisasterRecoveryService,
     );
   });
 

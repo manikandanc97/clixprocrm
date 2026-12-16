@@ -1,35 +1,92 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Shield,
   Crown,
   LogOut,
   ArrowLeftRight,
+  AlertTriangle,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/features/auth/components/auth-provider";
+import {
+  switchToOwnCompanyCrm,
+  type OwnCompanySwitchResult,
+} from "@/shared/lib/auth/super-admin-switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/shared/ui/dialog";
+import { Button } from "@/shared/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/shared/ui/tooltip";
 import { BaseSidebar } from "@/shared/components/sidebar/BaseSidebar";
 import { useSuperAdminNavigation } from "@/shared/hooks/use-super-admin-navigation";
 
 export function SuperAdminSidebar() {
-  const { user, logout } = useAuth();
+  const { user, logout, loading, isInitializing, initError, refreshUser } = useAuth();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const [collapsed, setCollapsed] = useState(false);
+  const [isSwitching, setIsSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<Extract<OwnCompanySwitchResult, { ok: false }> | null>(null);
   const { groups: navGroups } = useSuperAdminNavigation();
+  const isProfileLoading = loading || isInitializing;
+
+  const handleSwitchToTenantCrm = async () => {
+    if (isSwitching) return;
+    const result = switchToOwnCompanyCrm({
+      ownCompanyWorkspace: user?.ownCompanyWorkspace,
+      isLoading: isProfileLoading,
+      profileError: initError,
+      isSuperAdmin: user?.isSuperAdmin,
+      queryClient,
+      navigate: (href) => router.push(href),
+    });
+    if (!result.ok) {
+      if (result.reason === "STALE_PROFILE") {
+        setIsSwitching(true);
+        try {
+          const refreshed = await refreshUser();
+          const retried = switchToOwnCompanyCrm({
+            ownCompanyWorkspace: refreshed?.ownCompanyWorkspace,
+            isLoading: false,
+            profileError: initError,
+            isSuperAdmin: refreshed?.isSuperAdmin ?? user?.isSuperAdmin,
+            queryClient,
+            navigate: (href) => router.push(href),
+          });
+          if (!retried.ok) {
+            setSwitchError(retried);
+          }
+        } finally {
+          setIsSwitching(false);
+        }
+        return;
+      }
+      setSwitchError(result);
+    }
+  };
 
   const toggleSidebar = () => setCollapsed((prev) => !prev);
 
   const superAdminFooter = (
     <div className="space-y-2">
-      <Link
-        href="/dashboard"
-        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-sidebar-foreground/70 hover:text-sidebar-foreground bg-sidebar-accent/30 hover:bg-sidebar-accent/60 transition-all"
+      <button
+        type="button"
+        disabled={isSwitching}
+        onClick={() => void handleSwitchToTenantCrm()}
+        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-sidebar-foreground/70 hover:text-sidebar-foreground bg-sidebar-accent/30 hover:bg-sidebar-accent/60 transition-all cursor-pointer disabled:opacity-60"
       >
         <ArrowLeftRight className="w-3.5 h-3.5 text-primary shrink-0" />
-        <span className="truncate">Switch to Tenant CRM</span>
-      </Link>
+        <span className="truncate">{isSwitching ? "Switching..." : "Switch to Tenant CRM"}</span>
+      </button>
 
       <div className="flex items-center gap-2.5 p-2 rounded-xl bg-background/50">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground font-bold text-xs shadow-sm">
@@ -107,6 +164,56 @@ export function SuperAdminSidebar() {
         variant="primary"
         activeLayoutIdPrefix="superAdmin"
       />
+
+      <Dialog open={!!switchError} onOpenChange={(open) => !open && setSwitchError(null)}>
+        <DialogContent className="sm:max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
+              <span>{switchError?.title}</span>
+            </DialogTitle>
+            <DialogDescription>{switchError?.message}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSwitchError(null)}>
+              Close
+            </Button>
+            {switchError?.reason === "PROFILE_ERROR" || switchError?.reason === "STALE_PROFILE" ? (
+              <Button
+                onClick={async () => {
+                  const reason = switchError?.reason;
+                  setSwitchError(null);
+                  const refreshed = await refreshUser();
+                  if (reason === "STALE_PROFILE" && refreshed) {
+                    const retried = switchToOwnCompanyCrm({
+                      ownCompanyWorkspace: refreshed.ownCompanyWorkspace,
+                      isLoading: false,
+                      profileError: null,
+                      isSuperAdmin: refreshed.isSuperAdmin,
+                      queryClient,
+                      navigate: (href) => router.push(href),
+                    });
+                    if (!retried.ok) {
+                      setSwitchError(retried);
+                    }
+                  }
+                }}
+              >
+                Refresh Profile
+              </Button>
+            ) : switchError?.reason !== "LOADING" ? (
+              <Button
+                onClick={() => {
+                  setSwitchError(null);
+                  router.push("/super-admin/organizations");
+                }}
+              >
+                Go to Organizations
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

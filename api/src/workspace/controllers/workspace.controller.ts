@@ -12,7 +12,24 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import { getErrorMessage } from '../../common/types/error.types';
+import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../../common/types/request.types';
 import { WorkspaceService } from '../services/workspace.service';
+
+interface UploadLogoBody {
+  fileData?: string;
+  fileName?: string;
+}
+
+type MultipartTenantRequest = TenantRequest & {
+  isMultipart?: () => boolean;
+  file?: () => Promise<
+    { toBuffer: () => Promise<Buffer>; filename?: string } | undefined
+  >;
+};
 
 @Controller('crm/workspace')
 @UseGuards(SupabaseAuthGuard, TenantGuard, RolesGuard)
@@ -21,14 +38,19 @@ export class WorkspaceController {
 
   @Get()
   @Roles('ADMIN', 'MANAGER', 'SALES', 'SUPPORT', 'EMPLOYEE', 'USER')
-  async getWorkspace(@Req() req: any) {
+  async getWorkspace(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const data = await this.workspaceService.getWorkspace(req.tenantId);
     return { success: true, data };
   }
 
   @Patch()
   @Roles('ADMIN')
-  async updateWorkspace(@Req() req: any, @Body() data: any) {
+  async updateWorkspace(
+    @Req() req: TenantRequest,
+    @Body() data: Record<string, unknown>,
+  ) {
+    assertTenantRequest(req);
     const updated = await this.workspaceService.updateWorkspace(
       req.tenantId,
       data,
@@ -38,7 +60,11 @@ export class WorkspaceController {
 
   @Post('logo')
   @Roles('ADMIN')
-  async uploadLogo(@Req() req: any, @Body() body: any) {
+  async uploadLogo(
+    @Req() req: MultipartTenantRequest,
+    @Body() body: UploadLogoBody,
+  ) {
+    assertTenantRequest(req);
     let fileBuffer: Buffer | null = null;
     let filename = 'logo.png';
 
@@ -58,14 +84,14 @@ export class WorkspaceController {
       req.isMultipart()
     ) {
       try {
-        const file = await req.file();
+        const file = await req.file?.();
         if (file) {
           fileBuffer = await file.toBuffer();
           filename = file.filename || filename;
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         throw new BadRequestException(
-          `Failed to read multipart upload: ${err?.message || err}`,
+          `Failed to read multipart upload: ${getErrorMessage(err)}`,
         );
       }
     }
@@ -78,7 +104,7 @@ export class WorkspaceController {
       req.tenantId,
       fileBuffer,
       filename,
-      req.user?.sub || req.user?.id,
+      req.user.sub || req.user.id,
     );
 
     return { success: true, data: result };

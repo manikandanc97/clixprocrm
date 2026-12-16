@@ -14,6 +14,10 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
 import {
+  assertTenantRequest,
+  type TenantRequest,
+} from '../../common/types/request.types';
+import {
   checkRateLimit,
   getClientIp,
   incrementRateLimit,
@@ -32,7 +36,11 @@ export class SettingsController {
 
   @Patch('workspace')
   @Roles('ADMIN')
-  async updateWorkspace(@Req() req: any, @Body() data: any) {
+  async updateWorkspace(
+    @Req() req: TenantRequest,
+    @Body() data: Record<string, unknown>,
+  ) {
+    assertTenantRequest(req);
     const updated = await this.workspaceService.updateWorkspace(
       req.tenantId,
       data,
@@ -42,14 +50,12 @@ export class SettingsController {
 
   @Get('ai')
   @Roles('ADMIN', 'MANAGER')
-  async getAiSettings(@Req() req: any) {
+  async getAiSettings(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `ai_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.AI);
     if (!rateLimit.allowed) {
-      const retryAfterSeconds = Math.ceil(
-        (rateLimit.resetTime - Date.now()) / 1000,
-      );
       throw new HttpException(
         {
           success: false,
@@ -69,7 +75,11 @@ export class SettingsController {
 
   @Patch('ai')
   @Roles('ADMIN', 'MANAGER')
-  async updateAiSettings(@Req() req: any, @Body() data: any) {
+  async updateAiSettings(
+    @Req() req: TenantRequest,
+    @Body() data: Record<string, unknown>,
+  ) {
+    assertTenantRequest(req);
     const updated = await this.settingsService.updateAiSettings(
       req.tenantId,
       data,
@@ -79,20 +89,25 @@ export class SettingsController {
 
   @Get('notifications')
   @Roles('ADMIN', 'MANAGER', 'USER', 'EMPLOYEE')
-  async getNotificationSettings(@Req() req: any) {
+  async getNotificationSettings(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const data = await this.settingsService.getNotificationSettings(
       req.tenantId,
-      req.user.id,
+      req.user.id || req.user.sub || '',
     );
     return { success: true, data };
   }
 
   @Patch('notifications')
   @Roles('ADMIN', 'MANAGER', 'USER', 'EMPLOYEE')
-  async updateNotificationSettings(@Req() req: any, @Body() data: any) {
+  async updateNotificationSettings(
+    @Req() req: TenantRequest,
+    @Body() data: Record<string, unknown>,
+  ) {
+    assertTenantRequest(req);
     const updated = await this.settingsService.updateNotificationSettings(
       req.tenantId,
-      req.user.id,
+      req.user.id || req.user.sub || '',
       data,
     );
     return { success: true, data: updated };

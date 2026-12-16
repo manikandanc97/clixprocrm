@@ -8,6 +8,11 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { TenantContextService } from '../common/context/tenant-context.service';
+import { getErrorMessage } from '../common/types/error.types';
+import {
+  RequestWithContext,
+  UserRoleContext,
+} from '../common/types/request.types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AUTH_CACHE_LOCAL_MAX_ENTRIES,
@@ -26,8 +31,28 @@ import {
   withRedisTimeout,
 } from './distributed-auth-cache.util';
 
+interface TenantGuardMembership {
+  tenantId: string;
+  isOrgOwner: boolean;
+  branchId: string | null;
+  status: string;
+  role: UserRoleContext | null;
+  tenant: {
+    id: string;
+    name: string;
+    status: string;
+  } | null;
+}
+
+interface TenantGuardUserRecord {
+  id: string;
+  status: string;
+  isSuperAdmin: boolean;
+  memberships: TenantGuardMembership[];
+}
+
 interface CachedUserRecord {
-  userRecord: any;
+  userRecord: TenantGuardUserRecord;
   expiresAt: number;
   userVer?: number;
   tenantVer?: number;
@@ -83,7 +108,9 @@ export class TenantGuard implements CanActivate {
     @Optional() private tenantContext?: TenantContextService,
   ) {}
 
-  private extractRequestedTenantId(request: any): string | undefined {
+  private extractRequestedTenantId(
+    request: RequestWithContext,
+  ): string | undefined {
     const rawTenantHeader = request.headers?.['x-tenant-id'];
     if (rawTenantHeader === undefined) {
       return undefined;
@@ -112,7 +139,7 @@ export class TenantGuard implements CanActivate {
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<RequestWithContext>();
     const user = request.user;
     const now = Date.now();
 
@@ -125,7 +152,9 @@ export class TenantGuard implements CanActivate {
     const localCacheKey = `${user.id}:${tenantScope}`;
 
     // Request-scoped memoization avoids duplicate lookups within the same HTTP request
-    let userRecord: any = request._tenantGuardUserRecord || null;
+    let userRecord: TenantGuardUserRecord | null =
+      (request._tenantGuardUserRecord as TenantGuardUserRecord | undefined) ||
+      null;
     const redis = getAuthRedisClient();
     let redisUnavailable = false;
     let preFetchUserVer: number | null = null;
@@ -169,7 +198,8 @@ export class TenantGuard implements CanActivate {
           let tenantVersionMatches = false;
           if (requestedTenantId) {
             tenantVersionMatches =
-              currentTenantVer !== null && parsed.tenantVer === currentTenantVer;
+              currentTenantVer !== null &&
+              parsed.tenantVer === currentTenantVer;
           } else if (parsed.primaryTenantId) {
             const tvRaw = await withRedisTimeout(
               redis.get(authCacheKeys.tenantVersion(parsed.primaryTenantId)),
@@ -182,10 +212,10 @@ export class TenantGuard implements CanActivate {
             userRecord = parsed.userRecord;
           }
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         redisUnavailable = true;
         this.logger.warn(
-          `Redis membership cache unavailable, falling back to DB: ${err?.message || err}`,
+          `Redis membership cache unavailable, falling back to DB: ${getErrorMessage(err)}`,
         );
       }
     } else if (!userRecord && !redis) {
@@ -313,45 +343,61 @@ export class TenantGuard implements CanActivate {
     }
 
     if (userRecord.isSuperAdmin === true) {
-      // Super Admin operating on a platform or tenant route
-      let effectiveTenantId: string | undefined;
-
-      if (requestedTenantId) {
-        const targetTenant = await this.prisma.withTenantContext(
-          { isSuperAdmin: true },
-          async (tx) =>
-            tx.tenant.findFirst({
-              where: { id: requestedTenantId },
-              select: { id: true },
-            }),
-        );
-
-        if (!targetTenant) {
-          throw new ForbiddenException('Invalid or unauthorized tenant');
-        }
-        effectiveTenantId = targetTenant.id;
-      } else {
-        throw new ForbiddenException(
-          'Platform administrators must specify a target tenant via X-Tenant-Id to access tenant CRM resources.',
-        );
+      // Super Admin accessing Tenant CRM must satisfy AAL2 and can ONLY access
+      // their explicitly authorized own-company workspace via TenantUser membership.
+      const currentAal = user.aal || 'aal1';
+      if (currentAal !== 'aal2') {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'Forbidden',
+          code: 'AAL2_REQUIRED',
+          message:
+            'MFA verification required: AAL2 session assurance is required for this operation',
+        });
       }
 
-      request.tenantId = effectiveTenantId;
-      request.userRole = {
-        name: 'SUPER_ADMIN',
-        permissions: [{ module: 'ALL', hasAccess: true }],
-        isActive: true,
-      };
-      request.isSuperAdmin = true;
-      request.isOrgOwner = true;
-      request.isOrgAdmin = true;
+      const ownCompanyMembership = userRecord.memberships?.[0];
+      if (!ownCompanyMembership) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'Forbidden',
+          code: 'OWN_COMPANY_NOT_CONFIGURED',
+          message:
+            'No authorized own-company CRM workspace is configured for your Super Admin account.',
+        });
+      }
+
+      if (
+        requestedTenantId &&
+        requestedTenantId !== ownCompanyMembership.tenantId
+      ) {
+        throw new ForbiddenException('Access to requested tenant is denied');
+      }
+
+      if (ownCompanyMembership.tenant?.status === 'SUSPENDED') {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'Forbidden',
+          code: 'OWN_COMPANY_SUSPENDED',
+          message:
+            'Your own-company CRM workspace is currently suspended. Reactivate it in Organizations or contact platform support.',
+        });
+      }
+
+      // Platform admin privileges MUST NOT propagate into tenant CRM authorization or RLS.
+      request.tenantId = ownCompanyMembership.tenantId;
+      request.userRole = ownCompanyMembership.role;
+      request.isSuperAdmin = false;
+      request.isOrgOwner = !!ownCompanyMembership.isOrgOwner;
+      request.branchId = ownCompanyMembership.branchId || null;
 
       this.tenantContext?.setContext({
         userId: user.id,
-        tenantId: effectiveTenantId,
-        isSuperAdmin: true,
-        isOrgOwner: true,
-        userRole: request.userRole,
+        tenantId: ownCompanyMembership.tenantId,
+        isSuperAdmin: false,
+        isOrgOwner: !!ownCompanyMembership.isOrgOwner,
+        branchId: ownCompanyMembership.branchId || null,
+        userRole: ownCompanyMembership.role,
       });
 
       return true;
@@ -362,9 +408,7 @@ export class TenantGuard implements CanActivate {
     }
 
     const membership = requestedTenantId
-      ? userRecord.memberships.find(
-          (m: any) => m.tenantId === requestedTenantId,
-        )
+      ? userRecord.memberships.find((m) => m.tenantId === requestedTenantId)
       : userRecord.memberships[0];
 
     if (!membership) {

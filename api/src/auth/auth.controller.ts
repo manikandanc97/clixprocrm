@@ -13,14 +13,25 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { getErrorMessage } from '../common/types/error.types';
+import type {
+  AuthenticatedRequest,
+  PublicRequest,
+  TenantRequest,
+} from '../common/types/request.types';
+import {
+  assertAuthenticatedRequest,
+  assertTenantRequest,
+  getRequestIp,
+  getRequestUserAgent,
+} from '../common/types/request.types';
 import {
   RATE_LIMITS,
   checkRateLimit,
-  getClientIp,
   incrementRateLimit,
 } from '../common/utils/rate-limit.util';
 import { AalGuard } from './aal.guard';
-import { AuthService, invalidateGetMeCache } from './auth.service';
+import { AuthService } from './auth.service';
 import { SessionsService } from './sessions.service';
 import {
   SupabaseAuthGuard,
@@ -29,6 +40,61 @@ import {
 } from './supabase.guard';
 import { TenantGuard, invalidateUserTenantCacheAsync } from './tenant.guard';
 import { invalidateGetMeCacheAsync } from './auth-profile-cache.util';
+
+interface MultipartFilePart {
+  type: string;
+  fieldname: string;
+  filename?: string;
+  value?: unknown;
+  toBuffer: () => Promise<Buffer>;
+}
+
+type MultipartAuthenticatedRequest = AuthenticatedRequest & {
+  isMultipart?: () => boolean;
+  file?: () => Promise<
+    { toBuffer: () => Promise<Buffer>; filename?: string } | undefined
+  >;
+  parts?: () => AsyncIterable<MultipartFilePart>;
+};
+
+interface UpdateMeBody {
+  name?: string;
+  phone?: string | null;
+  avatar?: string | null;
+}
+
+interface UploadAvatarBody {
+  fileData?: string;
+  fileName?: string;
+}
+
+interface EmailRateLimitBody {
+  email?: string;
+}
+
+interface OnboardingBody {
+  companyName?: string;
+  logoData?: string;
+  logoFilename?: string;
+}
+
+interface AcceptInvitationBody {
+  token?: string;
+  invitationId?: string;
+}
+
+interface DeleteAccountBody {
+  confirm1?: string;
+  confirm2?: string;
+}
+
+function getMetadataString(
+  metadata: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  const val = metadata?.[key];
+  return typeof val === 'string' && val.length > 0 ? val : undefined;
+}
 
 @Controller('auth')
 export class AuthController {
@@ -40,12 +106,13 @@ export class AuthController {
   @UseGuards(SupabaseAuthGuard)
   @Get('security/activity')
   async getSecurityActivity(
-    @Req() req: any,
+    @Req() req: AuthenticatedRequest,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
-    const userId = req.user?.id || req.user?.sub;
-    const ip = getClientIp(req);
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
+    const ip = getRequestIp(req) || '127.0.0.1';
     const identifier = `auth:security:activity:${userId}:${ip}`;
 
     const rateLimit = await checkRateLimit(
@@ -83,8 +150,9 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Get('me')
-  async getMe(@Req() req: any) {
-    const userId = req.user.id || req.user.sub;
+  async getMe(@Req() req: AuthenticatedRequest) {
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const result = await this.authService.getMe(
       userId,
       req.tenantId,
@@ -96,15 +164,20 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Patch('me')
-  async updateMe(@Req() req: any, @Body() body: any) {
-    const userId = req.user.id || req.user.sub;
+  async updateMe(@Req() req: AuthenticatedRequest, @Body() body: UpdateMeBody) {
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const result = await this.authService.updateMe(userId, body);
     return { success: true, data: result };
   }
 
   @UseGuards(SupabaseAuthGuard)
   @Post('avatar')
-  async uploadAvatar(@Req() req: any, @Body() body: any) {
+  async uploadAvatar(
+    @Req() req: MultipartAuthenticatedRequest,
+    @Body() body: UploadAvatarBody,
+  ) {
+    assertAuthenticatedRequest(req);
     let fileBuffer: Buffer | null = null;
     let filename = 'avatar.png';
 
@@ -121,7 +194,8 @@ export class AuthController {
     if (
       !fileBuffer &&
       typeof req.isMultipart === 'function' &&
-      req.isMultipart()
+      req.isMultipart() &&
+      typeof req.file === 'function'
     ) {
       try {
         const file = await req.file();
@@ -129,9 +203,9 @@ export class AuthController {
           fileBuffer = await file.toBuffer();
           filename = file.filename || filename;
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         throw new BadRequestException(
-          `Failed to read multipart upload: ${err?.message || err}`,
+          `Failed to read multipart upload: ${getErrorMessage(err)}`,
         );
       }
     }
@@ -140,8 +214,8 @@ export class AuthController {
       throw new BadRequestException('No image file was provided');
     }
 
-    const userId = req.user.id || req.user.sub;
-    const tenantId = req.tenantId || req.user?.tenantId || 'system';
+    const userId = req.user.id || req.user.sub || '';
+    const tenantId = req.tenantId || 'system';
     const result = await this.authService.uploadAvatar(
       userId,
       fileBuffer,
@@ -164,9 +238,12 @@ export class AuthController {
   }
 
   @Post('login')
-  async loginRateLimit(@Req() req: any, @Body() body: any): Promise<any> {
+  async loginRateLimit(
+    @Req() req: PublicRequest,
+    @Body() body: EmailRateLimitBody,
+  ) {
     this.assertPasswordEndpointsAllowed();
-    const ip = getClientIp(req);
+    const ip = getRequestIp(req) || '127.0.0.1';
     const email = (body?.email || '').trim().toLowerCase();
     const identifier = `auth:login:${ip}:${email || 'unknown'}`;
 
@@ -191,9 +268,9 @@ export class AuthController {
   }
 
   @Post('register')
-  async registerRateLimit(@Req() req: any, @Body() _body?: any): Promise<any> {
+  async registerRateLimit(@Req() req: PublicRequest) {
     this.assertPasswordEndpointsAllowed();
-    const ip = getClientIp(req);
+    const ip = getRequestIp(req) || '127.0.0.1';
     const identifier = `auth:register:${ip}`;
 
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.REGISTER);
@@ -217,9 +294,12 @@ export class AuthController {
   }
 
   @Post('forgot-password')
-  async forgotPasswordRateLimit(@Req() req: any, @Body() body: any): Promise<any> {
+  async forgotPasswordRateLimit(
+    @Req() req: PublicRequest,
+    @Body() body: EmailRateLimitBody,
+  ) {
     this.assertPasswordEndpointsAllowed();
-    const ip = getClientIp(req);
+    const ip = getRequestIp(req) || '127.0.0.1';
     const email = (body?.email || '').trim().toLowerCase();
     const identifier = `auth:forgot-password:${ip}:${email || 'unknown'}`;
 
@@ -247,9 +327,9 @@ export class AuthController {
   }
 
   @Post('reset-password')
-  async resetPasswordRateLimit(@Req() req: any, @Body() _body?: any): Promise<any> {
+  async resetPasswordRateLimit(@Req() req: PublicRequest) {
     this.assertPasswordEndpointsAllowed();
-    const ip = getClientIp(req);
+    const ip = getRequestIp(req) || '127.0.0.1';
     const identifier = `auth:reset-password:${ip}`;
 
     const rateLimit = await checkRateLimit(
@@ -280,12 +360,13 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Post('change-password')
-  async changePassword(@Req() req: any): Promise<any> {
+  async changePassword(@Req() req: AuthenticatedRequest) {
     this.assertPasswordEndpointsAllowed();
-    const userId = req.user?.id || req.user?.sub;
-    const ip = getClientIp(req);
-    const userAgent = req.headers['user-agent'];
-    const identifier = `auth:change-password:${userId}:${ip}`;
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
+    const ip = getRequestIp(req);
+    const userAgent = getRequestUserAgent(req);
+    const identifier = `auth:change-password:${userId}:${ip || '127.0.0.1'}`;
 
     const rateLimit = await checkRateLimit(
       identifier,
@@ -307,11 +388,11 @@ export class AuthController {
     }
     await incrementRateLimit(identifier, RATE_LIMITS.CHANGE_PASSWORD);
 
-    const currentSessionId = req.sessionId || req.user?.sessionId;
+    const currentSessionId = req.sessionId || req.user.sessionId;
     const result = await this.authService.handlePasswordChanged(
       userId,
       currentSessionId,
-      typeof ip === 'string' ? ip : undefined,
+      ip,
       userAgent,
     );
 
@@ -324,17 +405,18 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Post('password-reset-completed')
-  async passwordResetCompleted(@Req() req: any): Promise<any> {
+  async passwordResetCompleted(@Req() req: AuthenticatedRequest) {
     this.assertPasswordEndpointsAllowed();
-    const userId = req.user?.id || req.user?.sub;
-    const ip = getClientIp(req);
-    const userAgent = req.headers['user-agent'];
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
+    const ip = getRequestIp(req);
+    const userAgent = getRequestUserAgent(req);
 
-    const currentSessionId = req.sessionId || req.user?.sessionId;
+    const currentSessionId = req.sessionId || req.user.sessionId;
     const result = await this.authService.handlePasswordReset(
       userId,
       currentSessionId,
-      typeof ip === 'string' ? ip : undefined,
+      ip,
       userAgent,
     );
 
@@ -347,11 +429,11 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Post('logout')
-  async logout(@Req() req: any) {
+  async logout(@Req() req: AuthenticatedRequest) {
     const userId = req?.user?.id || req?.user?.sub;
     const currentSessionId = req?.sessionId || req?.user?.sessionId;
-    const ip = req?.headers ? getClientIp(req) : '127.0.0.1';
-    const userAgent = req?.headers ? req.headers['user-agent'] : undefined;
+    const ip = req?.headers ? getRequestIp(req) : '127.0.0.1';
+    const userAgent = req?.headers ? getRequestUserAgent(req) : undefined;
 
     if (userId) {
       await Promise.all([
@@ -363,12 +445,7 @@ export class AuthController {
     if (currentSessionId && userId && this.sessionsService) {
       await invalidateSessionCacheAsync(currentSessionId, userId);
       await this.sessionsService
-        .revokeSessionBySessionId(
-          userId,
-          currentSessionId,
-          typeof ip === 'string' ? ip : undefined,
-          userAgent,
-        )
+        .revokeSessionBySessionId(userId, currentSessionId, ip, userAgent)
         .catch(() => {});
     }
     return { success: true, message: 'Logged out successfully' };
@@ -376,10 +453,14 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Post('onboarding')
-  async onboarding(@Req() req: any, @Body() body: any) {
-    const ip = getClientIp(req);
-    const userId = req.user.id || req.user.sub;
-    const identifier = `auth:onboarding:${ip}:${userId}`;
+  async onboarding(
+    @Req() req: MultipartAuthenticatedRequest,
+    @Body() body: OnboardingBody,
+  ) {
+    assertAuthenticatedRequest(req);
+    const ip = getRequestIp(req);
+    const userId = req.user.id || req.user.sub || '';
+    const identifier = `auth:onboarding:${ip || '127.0.0.1'}:${userId}`;
 
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.REGISTER);
     if (!rateLimit.allowed) {
@@ -402,7 +483,11 @@ export class AuthController {
     let logoFile: { buffer: Buffer; filename?: string } | null = null;
 
     // 1. Check if multipart/form-data
-    if (typeof req.isMultipart === 'function' && req.isMultipart()) {
+    if (
+      typeof req.isMultipart === 'function' &&
+      req.isMultipart() &&
+      typeof req.parts === 'function'
+    ) {
       try {
         const parts = req.parts();
         for await (const part of parts) {
@@ -416,12 +501,13 @@ export class AuthController {
             }
           } else if (
             part.type === 'field' &&
-            part.fieldname === 'companyName'
+            part.fieldname === 'companyName' &&
+            typeof part.value === 'string'
           ) {
-            companyName = part.value as string;
+            companyName = part.value;
           }
         }
-      } catch (err: any) {
+      } catch {
         // Fall back to body if parts fail
       }
     }
@@ -438,24 +524,25 @@ export class AuthController {
     }
 
     const name =
-      req.user.user_metadata?.name ||
-      req.user.user_metadata?.full_name ||
+      getMetadataString(req.user.user_metadata, 'name') ||
+      getMetadataString(req.user.user_metadata, 'full_name') ||
       req.user.email?.split('@')[0] ||
       'User';
-    const email = req.user.email;
-    const userAgent = req.headers['user-agent'];
+    const email = req.user.email || '';
+    const userAgent = getRequestUserAgent(req);
 
     const result = await this.authService.register(
       { userId, name, email, companyName, logoFile },
-      { ip: typeof ip === 'string' ? ip : undefined, userAgent },
+      { ip, userAgent },
     );
     return { success: true, data: result, message: 'Onboarding successful' };
   }
 
   @UseGuards(SupabaseAuthGuard)
   @Get('invitations/pending')
-  async getPendingInvitations(@Req() req: any) {
-    const email = req.user?.email;
+  async getPendingInvitations(@Req() req: AuthenticatedRequest) {
+    assertAuthenticatedRequest(req);
+    const email = req.user.email || '';
     const invitations =
       await this.authService.getPendingInvitationsForEmail(email);
     return { success: true, data: { invitations } };
@@ -463,25 +550,33 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard)
   @Get('invitations/preview')
-  async previewInvitation(@Req() req: any, @Query('token') token: string) {
+  async previewInvitation(
+    @Req() req: AuthenticatedRequest,
+    @Query('token') token: string,
+  ) {
+    assertAuthenticatedRequest(req);
     const invitation = await this.authService.previewInvitationByToken(
       token,
-      req.user?.email,
+      req.user.email,
     );
     return { success: true, data: { invitation } };
   }
 
   @UseGuards(SupabaseAuthGuard)
   @Post('invitations/accept')
-  async acceptInvitation(@Req() req: any, @Body() body: any) {
-    const userId = req.user.id || req.user.sub;
-    const email = req.user.email;
+  async acceptInvitation(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: AcceptInvitationBody,
+  ) {
+    assertAuthenticatedRequest(req);
+    const userId = req.user.id || req.user.sub || '';
+    const email = req.user.email || '';
     const name =
-      req.user.user_metadata?.name ||
-      req.user.user_metadata?.full_name ||
-      email?.split('@')[0];
-    const ip = getClientIp(req);
-    const userAgent = req.headers['user-agent'];
+      getMetadataString(req.user.user_metadata, 'name') ||
+      getMetadataString(req.user.user_metadata, 'full_name') ||
+      email.split('@')[0];
+    const ip = getRequestIp(req);
+    const userAgent = getRequestUserAgent(req);
 
     const result = await this.authService.acceptInvitation({
       userId,
@@ -489,7 +584,7 @@ export class AuthController {
       name,
       token: body?.token,
       invitationId: body?.invitationId,
-      ip: typeof ip === 'string' ? ip : undefined,
+      ip,
       userAgent,
     });
     return {
@@ -501,8 +596,12 @@ export class AuthController {
 
   @UseGuards(SupabaseAuthGuard, TenantGuard, AalGuard)
   @Delete('account')
-  async deleteAccount(@Req() req: any, @Body() body: any) {
-    const userId = req.user.id || req.user.sub;
+  async deleteAccount(
+    @Req() req: TenantRequest,
+    @Body() body: DeleteAccountBody,
+  ) {
+    assertTenantRequest(req);
+    const userId = req.user.id || req.user.sub || '';
     const tenantId = req.tenantId;
     const result = await this.authService.deleteAccount(
       userId,

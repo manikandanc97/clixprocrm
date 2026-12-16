@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { getErrorMessage } from '../types/error.types';
 import {
   CreateOrderParams,
   IPaymentGatewayAdapter,
@@ -31,9 +32,9 @@ export class BillingGatewayService {
         config?.razorpayKeySecret || process.env.RAZORPAY_KEY_SECRET,
         config?.webhookSecret || process.env.RAZORPAY_WEBHOOK_SECRET,
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.warn(
-        `Could not load gateway config from DB, using environment fallback: ${err.message}`,
+        `Could not load gateway config from DB, using environment fallback: ${getErrorMessage(err)}`,
       );
     }
 
@@ -62,6 +63,7 @@ export class BillingGatewayService {
     params: WebhookVerificationParams,
     provider?: string,
   ): Promise<NormalizedWebhookEvent | null> {
+    void provider;
     const adapter = await this.getActiveAdapter();
     return adapter.verifyAndParseWebhook(params);
   }

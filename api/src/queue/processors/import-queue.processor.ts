@@ -1,6 +1,7 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Logger, forwardRef } from '@nestjs/common';
 import { Job } from 'bullmq';
+import { getErrorMessage, getErrorStack } from '../../common/types/error.types';
 import { LeadsImportService } from '../../leads/services/leads.import.service';
 import {
   IMPORT_JOB_NAMES,
@@ -43,10 +44,10 @@ export class ImportQueueProcessor extends WorkerHost {
           );
           return { skipped: true, reason: `Unknown job type: ${job.name}` };
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       this.logger.error(
-        `[IMPORT WORKER] Job "${job.name}" (ID: ${job.id}, Tenant: ${job.data?.tenantId}) failed: ${err?.message || err}`,
-        err?.stack,
+        `[IMPORT WORKER] Job "${job.name}" (ID: ${job.id}, Tenant: ${job.data?.tenantId}) failed: ${getErrorMessage(err)}`,
+        getErrorStack(err),
       );
       // Re-throw to let BullMQ perform configured exponential retries
       throw err;

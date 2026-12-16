@@ -1,14 +1,22 @@
 import { getQueueToken } from '@nestjs/bullmq';
 import { Test, TestingModule } from '@nestjs/testing';
-import { QUEUE_NAMES } from '../queue.constants';
+import { QUEUE_NAMES, type QueueName } from '../queue.constants';
 import { QueueMetricsService } from './queue-metrics.service';
+
+interface MockBullQueue {
+  getJobCounts: jest.Mock;
+  isPaused: jest.Mock;
+  getFailed: jest.Mock;
+  getJob: jest.Mock;
+  clean: jest.Mock;
+}
 
 describe('QueueMetricsService', () => {
   let service: QueueMetricsService;
-  let mockEmailQueue: any;
-  let mockImportQueue: any;
-  let mockWebhookQueue: any;
-  let mockMediaQueue: any;
+  let mockEmailQueue: MockBullQueue;
+  let mockImportQueue: MockBullQueue;
+  let mockWebhookQueue: MockBullQueue;
+  let mockMediaQueue: MockBullQueue;
 
   beforeEach(async () => {
     mockEmailQueue = {
@@ -106,7 +114,9 @@ describe('QueueMetricsService', () => {
         mockWebhookQueue,
       );
       expect(service.getQueueInstance(QUEUE_NAMES.MEDIA)).toBe(mockMediaQueue);
-      expect(service.getQueueInstance('non-existent' as any)).toBeUndefined();
+      expect(
+        service.getQueueInstance('non-existent' as unknown as QueueName),
+      ).toBeUndefined();
     });
   });
 
@@ -172,7 +182,7 @@ describe('QueueMetricsService', () => {
 
     it('gracefully handles unavailable queue', async () => {
       const metrics = await service.getSingleQueueMetrics(
-        'unknown-queue' as any,
+        'unknown-queue' as unknown as QueueName,
       );
       expect(metrics.available).toBe(false);
       expect(metrics.status).toBe('WARNING');
@@ -269,7 +279,9 @@ describe('QueueMetricsService', () => {
     });
 
     it('returns empty array when queue is not found or error occurs', async () => {
-      const res = await service.getDeadLetterJobs('unknown-queue' as any);
+      const res = await service.getDeadLetterJobs(
+        'unknown-queue' as unknown as QueueName,
+      );
       expect(res).toEqual([]);
 
       mockEmailQueue.getFailed.mockRejectedValueOnce(
@@ -310,7 +322,7 @@ describe('QueueMetricsService', () => {
 
     it('returns failure when queue is unavailable', async () => {
       const result = await service.retryDeadLetterJob(
-        'unknown-queue' as any,
+        'unknown-queue' as unknown as QueueName,
         'job-1',
       );
       expect(result.success).toBe(false);
@@ -342,11 +354,12 @@ describe('QueueMetricsService', () => {
       };
 
       const sanitized = service.sanitizePayload(payload);
+      const nested = sanitized.nested as Record<string, unknown>;
       expect(sanitized.normal).toBe('data');
       expect(sanitized.auth).toBe('[REDACTED]');
-      expect(sanitized.nested.privateKey).toBe('[REDACTED]');
-      expect(sanitized.nested.rawBuffer).toBe('[REDACTED]'); // matched by rawbuffer pattern
-      expect(sanitized.nested.safe).toBe(123);
+      expect(nested.privateKey).toBe('[REDACTED]');
+      expect(nested.rawBuffer).toBe('[REDACTED]'); // matched by rawbuffer pattern
+      expect(nested.safe).toBe(123);
     });
   });
 });

@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { getErrorMessage } from '../common/types/error.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { invalidateSessionCacheAsync } from './supabase.guard';
 
@@ -79,7 +80,7 @@ export class SessionsService {
       ),
       isRevoked: Boolean(session.revokedAt),
       revokedAt: session.revokedAt,
-      rememberMe: Boolean((session as any).rememberMe),
+      rememberMe: Boolean(session.rememberMe),
     }));
   }
 
@@ -142,9 +143,9 @@ export class SessionsService {
           userAgent: userAgent || null,
         },
       });
-    } catch (auditErr: any) {
+    } catch (auditErr: unknown) {
       this.logger.warn(
-        `Failed to write session revocation audit log: ${auditErr?.message || auditErr}`,
+        `Failed to write session revocation audit log: ${getErrorMessage(auditErr)}`,
       );
     }
 
@@ -232,9 +233,9 @@ export class SessionsService {
           userAgent: userAgent || null,
         },
       });
-    } catch (auditErr: any) {
+    } catch (auditErr: unknown) {
       this.logger.warn(
-        `Failed to write all other sessions revoked audit log: ${auditErr?.message || auditErr}`,
+        `Failed to write all other sessions revoked audit log: ${getErrorMessage(auditErr)}`,
       );
     }
 
@@ -312,11 +313,15 @@ export class SessionsService {
 
     // 3. Map to strictly sanitized DTO (zero sensitive fields)
     const activity: SecurityActivityDto[] = logs.map((log) => {
-      const details: any =
-        typeof log.details === 'object' && log.details !== null
+      const details: Record<string, unknown> =
+        typeof log.details === 'object' &&
+        log.details !== null &&
+        !Array.isArray(log.details)
           ? log.details
           : {};
-      const refSessionId = details.sessionId || details.sessionRecordId || null;
+      const getStr = (key: string): string | null =>
+        typeof details[key] === 'string' ? details[key] : null;
+      const refSessionId = getStr('sessionId') || getStr('sessionRecordId');
       const sessionInfo = refSessionId ? sessionMap.get(refSessionId) : null;
 
       return {
@@ -325,9 +330,9 @@ export class SessionsService {
         module: log.module || 'Security',
         createdAt: log.createdAt,
         ipAddress: log.ipAddress || null,
-        browser: details.browser || null,
-        operatingSystem: details.operatingSystem || null,
-        deviceType: details.deviceType || null,
+        browser: getStr('browser'),
+        operatingSystem: getStr('operatingSystem'),
+        deviceType: getStr('deviceType'),
         sessionId: sessionInfo ? sessionInfo.id : refSessionId || null,
         isCurrent: sessionInfo ? sessionInfo.isCurrent : false,
         isRevoked: sessionInfo ? sessionInfo.isRevoked : false,

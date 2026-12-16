@@ -1,6 +1,10 @@
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { SuperAdminGuard } from '../../auth/super-admin.guard';
+import {
+  assertAuthenticatedRequest,
+  type SuperAdminRequest,
+} from '../../common/types/request.types';
 import { PlatformSettingsService } from '../services/platform-settings.service';
 
 @Controller(['super-admin/settings', 'super_admin/settings'])
@@ -18,10 +22,14 @@ export class PlatformSettingsController {
   }
 
   @Post()
-  async updateSettings(@Req() req: any, @Body() body: any) {
+  async updateSettings(
+    @Req() req: SuperAdminRequest,
+    @Body() body: Record<string, unknown>,
+  ) {
+    assertAuthenticatedRequest(req);
     const data = await this.settingsService.updatePlatformSettings(
       body,
-      req.user.id,
+      req.user.id || req.user.sub || '',
     );
     return {
       success: true,

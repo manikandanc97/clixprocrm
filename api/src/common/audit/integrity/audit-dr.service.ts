@@ -59,8 +59,7 @@ export class AuditDisasterRecoveryService {
     );
 
     // Retrieve archived JSON from WORM storage
-    const provider: any =
-      this.customProvider || (this.archiveService as any).provider;
+    const provider = this.customProvider || this.archiveService.getProvider();
     const archived = await provider.getObject(objectKey);
 
     if (!archived) {

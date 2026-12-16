@@ -1,11 +1,66 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, TaskStatus } from '@prisma/client';
+import { Prisma, TaskPriority, TaskStatus } from '@prisma/client';
 import { getOrSetCache } from '../../common/utils/cache.util';
 import { formatRelativeDate } from '../../common/utils/crm-formatters.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TaskQueryDto } from '../dto/task-query.dto';
-import { TasksExportService } from './tasks.export.service';
+import {
+  type TaskExportQuery,
+  TasksExportService,
+} from './tasks.export.service';
 import { TasksHistoryService } from './tasks.history.service';
+
+export interface ChecklistItem {
+  completed?: boolean;
+  [key: string]: unknown;
+}
+
+export interface RawTaskJsonRow {
+  id: string;
+  tenantId: string;
+  title: string;
+  description?: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  dueDate?: string | Date | null;
+  reminderDate?: string | Date | null;
+  assignedToId?: string | null;
+  createdById?: string | null;
+  relatedLeadId?: string | null;
+  relatedCustomerId?: string | null;
+  relatedMeetingId?: string | null;
+  relatedQuotationId?: string | null;
+  tags?: string[] | null;
+  checklist?: ChecklistItem[] | null;
+  attachments?: unknown[] | null;
+  progress?: number | null;
+  completedAt?: string | Date | null;
+  deletedAt?: string | Date | null;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+  assignedTo?: { id: string; name: string; email: string } | null;
+  relatedLead?: {
+    id: string;
+    name: string;
+    company?: string | null;
+    email?: string | null;
+  } | null;
+  relatedCustomer?: {
+    id: string;
+    name: string;
+    company?: string | null;
+    email?: string | null;
+  } | null;
+  relatedMeeting?: { id: string; title?: string; name?: string } | null;
+  relatedQuotation?: {
+    id: string;
+    quoteNumber?: string | null;
+    name?: string | null;
+    client?: string | null;
+    company?: string | null;
+    amount?: number | string | null;
+  } | null;
+}
 
 /**
  * @file activities/services/tasks.query.service.ts
@@ -42,7 +97,7 @@ export class TasksQueryService {
 
   async getTasks(
     tenantId: string,
-    options: TaskQueryDto & { userId: string; role: string },
+    options: TaskQueryDto & { userId: string; role?: string },
   ) {
     const page = Math.max(1, options.page || 1);
     const limit = Math.max(1, Math.min(options.limit || 50, 500));
@@ -62,8 +117,10 @@ export class TasksQueryService {
     // Role-based visibility scoping
     if (options.role && options.userId) {
       const rawRole =
-        typeof options.role === 'object'
-          ? (options.role as any)?.name || ''
+        typeof options.role === 'object' && options.role !== null
+          ? typeof (options.role as { name?: unknown }).name === 'string'
+            ? (options.role as { name: string }).name
+            : ''
           : String(options.role || '');
       const userRole = rawRole.toUpperCase().replace(/[\s_]+/g, '');
       if (
@@ -228,7 +285,7 @@ export class TasksQueryService {
       (tx) =>
         tx.$queryRaw<
           Array<{
-            tasks_json: any;
+            tasks_json: RawTaskJsonRow[] | null;
             filtered_count: number;
             total_count: number;
             pending_count: number;
@@ -319,7 +376,7 @@ export class TasksQueryService {
       due_today_count: 0,
     };
 
-    const tasksList: any[] = row.tasks_json || [];
+    const tasksList: RawTaskJsonRow[] = row.tasks_json || [];
     const total = Number(row.filtered_count || 0);
     const totalCount = Number(row.total_count || 0);
     const completedCount = Number(row.completed_count || 0);
@@ -372,13 +429,13 @@ export class TasksQueryService {
       },
     ];
 
-    const formattedTasks = tasksList.map((task: any) => {
-      const checklistArray = Array.isArray(task.checklist)
-        ? (task.checklist as any[])
+    const formattedTasks = tasksList.map((task) => {
+      const checklistArray: ChecklistItem[] = Array.isArray(task.checklist)
+        ? task.checklist
         : [];
       const totalChecklist = checklistArray.length;
-      const completedChecklist = checklistArray.filter(
-        (c: any) => c.completed,
+      const completedChecklist = checklistArray.filter((c) =>
+        Boolean(c.completed),
       ).length;
       const progressPercent =
         totalChecklist > 0
@@ -403,7 +460,7 @@ export class TasksQueryService {
           isTaskOverdue &&
           task.status !== 'COMPLETED' &&
           task.status !== 'CANCELLED'
-            ? ('OVERDUE' as TaskStatus)
+            ? 'OVERDUE'
             : task.status,
         priority: task.priority,
         dueDate: formatRelativeDate(task.dueDate, {
@@ -421,9 +478,7 @@ export class TasksQueryService {
         relatedQuotationId: task.relatedQuotationId,
         tags: task.tags || [],
         checklist: checklistArray,
-        attachments: Array.isArray(task.attachments)
-          ? (task.attachments as any[])
-          : [],
+        attachments: Array.isArray(task.attachments) ? task.attachments : [],
         completedAt: task.completedAt
           ? new Date(task.completedAt).toISOString()
           : null,
@@ -506,21 +561,23 @@ export class TasksQueryService {
     };
   }
 
-  async exportTasks(tenantId: string, userId: string, query: any) {
+  async exportTasks(tenantId: string, userId: string, query: TaskExportQuery) {
     return this.tasksExportService.exportTasks(tenantId, userId, query);
   }
 
   async getTaskById(
     tenantId: string,
     id: string,
-    options?: { userId: string; role: string },
+    options?: { userId: string; role?: string },
   ) {
     const where: Prisma.TaskWhereInput = { id, tenantId, deletedAt: null };
 
     if (options?.role && options?.userId) {
       const rawRole =
-        typeof options.role === 'object'
-          ? (options.role as any)?.name || ''
+        typeof options.role === 'object' && options.role !== null
+          ? typeof (options.role as { name?: unknown }).name === 'string'
+            ? (options.role as { name: string }).name
+            : ''
           : String(options.role || '');
       const userRole = rawRole.toUpperCase().replace(/[\s_]+/g, '');
       if (
@@ -609,12 +666,12 @@ export class TasksQueryService {
 
     if (!task) return null;
 
-    const checklistArray = Array.isArray(task.checklist)
-      ? (task.checklist as any[])
+    const checklistArray: ChecklistItem[] = Array.isArray(task.checklist)
+      ? (task.checklist as ChecklistItem[])
       : [];
     const totalChecklist = checklistArray.length;
-    const completedChecklist = checklistArray.filter(
-      (c: any) => c.completed,
+    const completedChecklist = checklistArray.filter((c) =>
+      Boolean(c.completed),
     ).length;
     const now = new Date();
     const isTaskOverdue = Boolean(
@@ -632,9 +689,7 @@ export class TasksQueryService {
       reminderDate: task.reminderDate ? task.reminderDate.toISOString() : null,
       completedAt: task.completedAt ? task.completedAt.toISOString() : null,
       checklist: checklistArray,
-      attachments: Array.isArray(task.attachments)
-        ? (task.attachments as any[])
-        : [],
+      attachments: Array.isArray(task.attachments) ? task.attachments : [],
       isOverdue: isTaskOverdue,
       progress:
         task.progress > 0

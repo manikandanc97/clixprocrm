@@ -9,7 +9,7 @@ describe('InvoicesService tenant relationship isolation', () => {
   const tenantId = 'tenant-alpha';
 
   function createService(overrides: Record<string, unknown> = {}) {
-    const tx: any = {
+    const tx = {
       tenantInvoiceSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       tenant: {
         findUnique: jest
@@ -32,7 +32,10 @@ describe('InvoicesService tenant relationship isolation', () => {
       ...overrides,
     };
     const prisma = {
-      withTenantContext: jest.fn(async (_context, callback) => callback(tx)),
+      withTenantContext: jest.fn(
+        (_context: unknown, callback: (t: typeof tx) => unknown) =>
+          callback(tx),
+      ),
     } as unknown as PrismaService;
 
     return {
@@ -113,18 +116,22 @@ describe('InvoicesService tenant relationship isolation', () => {
       items: [],
       payments: [],
     };
-    const tx: any = {
+    const tx = {
       invoice: { findFirst: jest.fn().mockResolvedValue(invoice) },
     };
     const prisma = {
-      withTenantContext: jest.fn(async (_context, callback) => callback(tx)),
+      withTenantContext: jest.fn(
+        (_context: unknown, callback: (t: typeof tx) => unknown) =>
+          callback(tx),
+      ),
     } as unknown as PrismaService;
-    const authorization = {
+    const authorizationMock = {
       authorize: jest
         .fn()
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new ForbiddenException('outside scope')),
-    } as unknown as AuthorizationService;
+    };
+    const authorization = authorizationMock as unknown as AuthorizationService;
     const service = new InvoicesService(
       prisma,
       {} as InvoicePdfService,
@@ -139,7 +146,7 @@ describe('InvoicesService tenant relationship isolation', () => {
       }),
     ).rejects.toThrow(ForbiddenException);
 
-    expect((authorization as any).authorize).toHaveBeenLastCalledWith(
+    expect(authorizationMock.authorize).toHaveBeenLastCalledWith(
       expect.objectContaining({ userId: 'scoped-user', tenantId }),
       'crm:invoices:view',
       expect.objectContaining({

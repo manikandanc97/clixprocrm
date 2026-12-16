@@ -6,7 +6,7 @@ import {
   BillingWebhookJobPayload,
   WEBHOOK_JOB_NAMES,
 } from '../interfaces/webhook-jobs';
-import { QUEUE_NAMES } from '../queue.constants';
+import { QUEUE_NAMES, isBullQueueReady } from '../queue.constants';
 
 export const WEBHOOK_DEFAULT_JOB_OPTS = {
   attempts: 3,
@@ -32,7 +32,9 @@ export class WebhookQueueProducer {
    * Helper to check if queue is available (e.g. during disconnected/testing environments).
    */
   public isQueueAvailable(): boolean {
-    return Boolean(this.webhookQueue);
+    return isBullQueueReady(
+      this.webhookQueue as unknown as { client?: { status?: string } },
+    );
   }
 
   /**

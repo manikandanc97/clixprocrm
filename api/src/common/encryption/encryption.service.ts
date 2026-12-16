@@ -129,7 +129,9 @@ export class EncryptionService implements OnModuleInit {
       });
       decipher.setAuthTag(tag);
 
-      return decipher.update(encrypted) + decipher.final('utf8');
+      return (
+        decipher.update(encrypted, undefined, 'utf8') + decipher.final('utf8')
+      );
     } catch {
       // If decryption fails (e.g. plaintext not yet migrated), return as-is.
       // This ensures the migration window is safe.
@@ -171,10 +173,17 @@ export class EncryptionService implements OnModuleInit {
    * Returns the same object reference (mutates).
    * Safe to call with a partial field list.
    */
-  decryptFields<T extends Record<string, any>>(obj: T, fields: (keyof T)[]): T {
+  decryptFields<T extends Record<string, unknown>>(
+    obj: T,
+    fields: (keyof T)[],
+  ): T {
+    const target = obj as Record<keyof T, unknown>;
     for (const field of fields) {
-      if (obj[field] !== undefined) {
-        (obj as any)[field] = this.decrypt(obj[field]);
+      const value = obj[field];
+      if (value !== undefined) {
+        target[field] = this.decrypt(
+          typeof value === 'string' ? value : value === null ? null : undefined,
+        );
       }
     }
     return obj;
@@ -183,7 +192,7 @@ export class EncryptionService implements OnModuleInit {
   /**
    * Decrypts an array of objects in-place.
    */
-  decryptMany<T extends Record<string, any>>(
+  decryptMany<T extends Record<string, unknown>>(
     items: T[],
     fields: (keyof T)[],
   ): T[] {

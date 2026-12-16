@@ -17,13 +17,14 @@ describe('P5 Input Validation & Mass Assignment Protection Suite', () => {
    * Safe filter simulating DTO allowlist assignment.
    */
   const sanitizeDtoAssignment = <T extends object>(
-    rawBody: any,
+    rawBody: Record<string, unknown>,
     allowedFields: (keyof T)[],
   ): Partial<T> => {
-    const clean: any = {};
+    const clean: Partial<T> = {};
     for (const field of allowedFields) {
-      if (rawBody[field] !== undefined) {
-        clean[field] = rawBody[field];
+      const key = field as string;
+      if (rawBody[key] !== undefined) {
+        (clean as Record<string, unknown>)[key] = rawBody[key];
       }
     }
     return clean;
@@ -49,11 +50,12 @@ describe('P5 Input Validation & Mass Assignment Protection Suite', () => {
         ['name', 'phone'],
       );
 
+      const cleanRecord = cleanPayload as unknown as Record<string, unknown>;
       expect(cleanPayload.name).toBe('Updated User Name');
-      expect((cleanPayload as any).isSuperAdmin).toBeUndefined();
-      expect((cleanPayload as any).securityStatus).toBeUndefined();
-      expect((cleanPayload as any).recordHash).toBeUndefined();
-      expect((cleanPayload as any).previousHash).toBeUndefined();
+      expect(cleanRecord.isSuperAdmin).toBeUndefined();
+      expect(cleanRecord.securityStatus).toBeUndefined();
+      expect(cleanRecord.recordHash).toBeUndefined();
+      expect(cleanRecord.previousHash).toBeUndefined();
     });
 
     it('rejects attempt to alter audit hash chain fields via CRM mutations', () => {

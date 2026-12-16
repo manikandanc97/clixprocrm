@@ -9,11 +9,8 @@ import { BillingWebhookService } from '../billing-webhook.service';
 describe('Billing Webhook Architecture & Queue Migration Suite', () => {
   let controller: BillingWebhookController;
   let service: BillingWebhookService;
-  let prisma: PrismaService;
-  let billingGateway: BillingGatewayService;
-  let webhookQueueProducer: WebhookQueueProducer;
 
-  const mockPrisma: any = {
+  const mockPrisma = {
     platformWebhookEvent: {
       findUnique: jest.fn(),
       upsert: jest.fn(),
@@ -38,8 +35,8 @@ describe('Billing Webhook Architecture & Queue Migration Suite', () => {
     auditLog: {
       create: jest.fn(),
     },
-    $transaction: jest.fn((callback) => callback(mockPrisma)),
-    withTenantContext: jest.fn((opts, callback) => callback(mockPrisma)),
+    $transaction: jest.fn(),
+    withTenantContext: jest.fn(),
   };
 
   const mockBillingGateway = {
@@ -56,6 +53,13 @@ describe('Billing Webhook Architecture & Queue Migration Suite', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.$transaction.mockImplementation(
+      (callback: (tx: typeof mockPrisma) => unknown) => callback(mockPrisma),
+    );
+    mockPrisma.withTenantContext.mockImplementation(
+      (_opts: unknown, callback: (tx: typeof mockPrisma) => unknown) =>
+        callback(mockPrisma),
+    );
     mockPrisma.platformSubscription.create.mockResolvedValue({
       id: 'sub-created-1',
     });
@@ -82,10 +86,6 @@ describe('Billing Webhook Architecture & Queue Migration Suite', () => {
 
     controller = module.get<BillingWebhookController>(BillingWebhookController);
     service = module.get<BillingWebhookService>(BillingWebhookService);
-    prisma = module.get<PrismaService>(PrismaService);
-    billingGateway = module.get<BillingGatewayService>(BillingGatewayService);
-    webhookQueueProducer =
-      module.get<WebhookQueueProducer>(WebhookQueueProducer);
   });
 
   describe('BillingWebhookController (Fast HTTP ACK & Enqueueing)', () => {
@@ -254,7 +254,9 @@ describe('Billing Webhook Architecture & Queue Migration Suite', () => {
       expect(mockRes.json).toHaveBeenCalledWith(
         expect.objectContaining({
           success: false,
-          message: expect.stringContaining('temporarily unavailable'),
+          message: expect.stringContaining(
+            'temporarily unavailable',
+          ) as unknown,
         }),
       );
     });
@@ -300,7 +302,7 @@ describe('Billing Webhook Architecture & Queue Migration Suite', () => {
           data: expect.objectContaining({
             plan: 'growth',
             subscriptionStatus: 'ACTIVE',
-          }),
+          }) as unknown,
         }),
       );
       expect(mockPrisma.platformInvoice.create).toHaveBeenCalled();

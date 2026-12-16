@@ -96,7 +96,12 @@ export function sanitizeUploadedFilename(rawFilename: string): string {
   if (!rawFilename) return `upload_${Date.now()}`;
 
   // Strip null bytes and control chars
-  let cleaned = rawFilename.replace(/[\0\x00-\x1F\x7F]/g, '');
+  let cleaned = Array.from(rawFilename)
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 0x20 && code !== 0x7f;
+    })
+    .join('');
 
   // Extract basename to eliminate path traversal ../ or ..\
   cleaned = path.basename(cleaned);

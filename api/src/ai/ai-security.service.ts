@@ -1,7 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PermissionModule } from '../common/role-permissions.constants';
+import { getErrorMessage } from '../common/types/error.types';
+import type { UserRoleContext } from '../common/types/request.types';
 import { PrismaService } from '../prisma/prisma.service';
+
+interface TenantUserRoleSnapshot {
+  id: string;
+  departmentId: string | null;
+  role: {
+    name: string;
+    isActive: boolean;
+    permissions: Array<{ module: string; hasAccess: boolean }>;
+  } | null;
+}
 
 export interface UserSecurityContext {
   userId: string;
@@ -27,18 +39,20 @@ export class AiSecurityService {
   async buildSecurityContext(
     userId: string,
     tenantId: string,
-    userRole?: any,
+    userRole?: UserRoleContext | string | null,
     isSuperAdminUser = false,
   ): Promise<UserSecurityContext> {
     const isSuperAdmin =
       isSuperAdminUser ||
-      (typeof userRole === 'object' && userRole?.name === 'SUPER_ADMIN') ||
+      (typeof userRole === 'object' &&
+        userRole !== null &&
+        userRole.name === 'SUPER_ADMIN') ||
       (typeof userRole === 'string' && userRole === 'SUPER_ADMIN');
 
     return this.prisma.withTenantContext(
       { tenantId: tenantId || '', isSuperAdmin, userId },
       async (tx) => {
-        let tenantUser: any = null;
+        let tenantUser: TenantUserRoleSnapshot | null = null;
         if (tenantId) {
           tenantUser = await tx.tenantUser.findFirst({
             where: { tenantId, userId, status: 'ACTIVE' },
@@ -52,9 +66,15 @@ export class AiSecurityService {
           });
         }
 
-        const role = userRole || tenantUser?.role;
-        const rawRole =
-          typeof role === 'object' ? role?.name || '' : String(role || '');
+        const roleObj =
+          typeof userRole === 'object' && userRole !== null
+            ? userRole
+            : tenantUser?.role;
+        const rawRole = roleObj
+          ? roleObj.name || ''
+          : typeof userRole === 'string'
+            ? userRole
+            : '';
         const roleName =
           rawRole.toUpperCase() || (isSuperAdmin ? 'SUPER_ADMIN' : '');
         const normRole = roleName.replace(/[\s_]+/g, '');
@@ -63,7 +83,7 @@ export class AiSecurityService {
           normRole === 'SUPERADMIN' ||
           normRole === 'ADMIN' ||
           normRole === 'OWNER';
-        const isRoleActive = role ? role.isActive !== false : true;
+        const isRoleActive = roleObj ? roleObj.isActive !== false : true;
 
         let subordinateUserIds: string[] = [];
         let teamUserIds: string[] = [];
@@ -100,7 +120,7 @@ export class AiSecurityService {
           roleName: roleName || (isSuperAdmin ? 'SUPER_ADMIN' : 'USER'),
           isSystemAdmin,
           permissions: isRoleActive
-            ? role?.permissions || [{ module: 'ALL', hasAccess: true }]
+            ? roleObj?.permissions || [{ module: 'ALL', hasAccess: true }]
             : [],
           departmentId: tenantUser?.departmentId || null,
           subordinateUserIds,
@@ -115,7 +135,7 @@ export class AiSecurityService {
    */
   hasModulePermission(
     context: UserSecurityContext,
-    module: PermissionModule | string,
+    module: PermissionModule | (string & {}),
   ): boolean {
     if (context.isSystemAdmin) {
       return true;
@@ -343,7 +363,7 @@ export class AiSecurityService {
     context: UserSecurityContext,
     toolName: string,
     status: 'ALLOWED' | 'DENIED' | 'ERROR',
-    details?: Record<string, any>,
+    details?: Record<string, unknown>,
   ): Promise<void> {
     try {
       await this.prisma.withTenantContext(
@@ -365,8 +385,10 @@ export class AiSecurityService {
           });
         },
       );
-    } catch (e: any) {
-      this.logger.error(`Failed to record AI tool audit log: ${e.message}`);
+    } catch (e: unknown) {
+      this.logger.error(
+        `Failed to record AI tool audit log: ${getErrorMessage(e)}`,
+      );
     }
   }
 }

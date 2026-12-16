@@ -12,6 +12,7 @@ import {
   computeAuditRecordHash,
 } from '../common/audit/audit-crypto.util';
 import { TenantContextService } from '../common/context/tenant-context.service';
+import { getErrorMessage } from '../common/types/error.types';
 import { sanitizeAuditDetails } from '../common/utils/audit-sanitizer.util';
 
 export interface TenantContextOptions {
@@ -23,7 +24,10 @@ export interface TenantContextOptions {
 
 @Injectable()
 export class PrismaService
-  extends PrismaClient
+  extends PrismaClient<
+    Prisma.PrismaClientOptions,
+    'query' | 'error' | 'warn' | 'info'
+  >
   implements OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(PrismaService.name);
@@ -57,8 +61,7 @@ export class PrismaService
       process.env.PRISMA_LOG_QUERIES === 'true' ||
       process.env.NODE_ENV !== 'production'
     ) {
-      // @ts-ignore - Prisma event typing workaround
-      this.$on('query', (e: any) => {
+      this.$on('query', (e: Prisma.QueryEvent) => {
         if (e.duration > 100) {
           // Only log slow queries to avoid spam (never log query params)
           this.logger.warn(`Slow Query [${e.duration}ms]: ${e.query}`);
@@ -211,11 +214,11 @@ export class PrismaService
       targetUserId?: string | null;
       action: string;
       module?: string | null;
-      details?: Record<string, any> | null;
+      details?: Record<string, unknown> | null;
       ipAddress?: string | null;
       userAgent?: string | null;
     },
-    customTx?: any,
+    customTx?: Prisma.TransactionClient,
   ) {
     const tenantId = dto.tenantId || null;
     const sanitizedDetails = dto.details
@@ -223,15 +226,15 @@ export class PrismaService
       : null;
     const chainKey = `audit_chain_${tenantId || 'platform'}`;
 
-    const executeWithChainLock = async (tx: any) => {
+    const executeWithChainLock = async (tx: Prisma.TransactionClient) => {
       try {
         await tx.$executeRawUnsafe(
           `SELECT pg_advisory_xact_lock(hashtext($1));`,
           chainKey,
         );
-      } catch (lockErr: any) {
+      } catch (lockErr: unknown) {
         this.logger.debug(
-          `Advisory lock notice for ${chainKey}: ${lockErr?.message || lockErr}`,
+          `Advisory lock notice for ${chainKey}: ${getErrorMessage(lockErr)}`,
         );
       }
 
@@ -269,7 +272,7 @@ export class PrismaService
           targetUserId: dto.targetUserId || null,
           action: dto.action,
           module: dto.module || null,
-          details: sanitizedDetails,
+          details: sanitizedDetails ?? undefined,
           ipAddress: dto.ipAddress || null,
           userAgent: dto.userAgent || null,
           previousHash,
@@ -287,9 +290,9 @@ export class PrismaService
               nextAttemptAt: new Date(),
             },
           });
-        } catch (outboxErr: any) {
+        } catch (outboxErr: unknown) {
           this.logger.warn(
-            `Outbox creation notice: ${outboxErr?.message || outboxErr}`,
+            `Outbox creation notice: ${getErrorMessage(outboxErr)}`,
           );
         }
       }

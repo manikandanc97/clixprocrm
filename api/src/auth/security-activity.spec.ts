@@ -1,16 +1,40 @@
+import type { PrismaService } from '../prisma/prisma.service';
+import type { AuthenticatedRequest } from '../common/types/request.types';
+import type { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import {
   SECURITY_ACTIONS_ALLOWLIST,
   SessionsService,
 } from './sessions.service';
 
+interface MockAuditLogRow {
+  id: string;
+  userId: string;
+  action: string;
+  createdAt: Date;
+  [key: string]: unknown;
+}
+
+interface MockUserSessionRow {
+  userId: string;
+  sessionId: string;
+  deviceType: string;
+  browser: string;
+  operatingSystem: string;
+  revokedAt: Date | null;
+  [key: string]: unknown;
+}
+
 describe('Security Activity Tests (Phase P3)', () => {
   let sessionsService: SessionsService;
   let authController: AuthController;
-  let mockPrisma: any;
-  let mockAuthService: any;
-  let mockAuditLogs: any[];
-  let mockUserSessions: any[];
+  let mockPrisma: {
+    auditLog: { findMany: jest.Mock; count: jest.Mock };
+    userSession: { findMany: jest.Mock };
+  };
+  let mockAuthService: { getMe: jest.Mock; updateMe: jest.Mock };
+  let mockAuditLogs: MockAuditLogRow[];
+  let mockUserSessions: MockUserSessionRow[];
 
   beforeEach(() => {
     mockAuditLogs = [
@@ -102,32 +126,56 @@ describe('Security Activity Tests (Phase P3)', () => {
 
     mockPrisma = {
       auditLog: {
-        findMany: jest.fn(async ({ where, skip = 0, take = 20, orderBy }) => {
-          const items = mockAuditLogs.filter((l) => {
-            if (where.userId && l.userId !== where.userId) return false;
-            if (where.action?.in && !where.action.in.includes(l.action))
-              return false;
-            return true;
-          });
+        findMany: jest.fn(
+          ({
+            where,
+            skip = 0,
+            take = 20,
+            orderBy,
+          }: {
+            where: { userId?: string; action?: { in?: string[] } };
+            skip?: number;
+            take?: number;
+            orderBy?: { createdAt?: 'asc' | 'desc' };
+          }) => {
+            const items = mockAuditLogs.filter((l) => {
+              if (where.userId && l.userId !== where.userId) return false;
+              if (where.action?.in && !where.action.in.includes(l.action))
+                return false;
+              return true;
+            });
 
-          if (orderBy?.createdAt === 'desc') {
-            items.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-          }
+            if (orderBy?.createdAt === 'desc') {
+              items.sort(
+                (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+              );
+            }
 
-          return items.slice(skip, skip + take);
-        }),
-        count: jest.fn(async ({ where }) => {
-          return mockAuditLogs.filter((l) => {
-            if (where.userId && l.userId !== where.userId) return false;
-            if (where.action?.in && !where.action.in.includes(l.action))
-              return false;
-            return true;
-          }).length;
-        }),
+            return Promise.resolve(items.slice(skip, skip + take));
+          },
+        ),
+        count: jest.fn(
+          ({
+            where,
+          }: {
+            where: { userId?: string; action?: { in?: string[] } };
+          }) => {
+            return Promise.resolve(
+              mockAuditLogs.filter((l) => {
+                if (where.userId && l.userId !== where.userId) return false;
+                if (where.action?.in && !where.action.in.includes(l.action))
+                  return false;
+                return true;
+              }).length,
+            );
+          },
+        ),
       },
       userSession: {
-        findMany: jest.fn(async ({ where }) => {
-          return mockUserSessions.filter((s) => s.userId === where.userId);
+        findMany: jest.fn(({ where }: { where: { userId?: string } }) => {
+          return Promise.resolve(
+            mockUserSessions.filter((s) => s.userId === where.userId),
+          );
         }),
       },
     };
@@ -137,8 +185,13 @@ describe('Security Activity Tests (Phase P3)', () => {
       updateMe: jest.fn(),
     };
 
-    sessionsService = new SessionsService(mockPrisma);
-    authController = new AuthController(mockAuthService, sessionsService);
+    sessionsService = new SessionsService(
+      mockPrisma as unknown as PrismaService,
+    );
+    authController = new AuthController(
+      mockAuthService as unknown as AuthService,
+      sessionsService,
+    );
   });
 
   describe('1. User Isolation & Security Boundaries', () => {
@@ -166,10 +219,16 @@ describe('Security Activity Tests (Phase P3)', () => {
 
     it('controller endpoint extracts userId strictly from req.user without trusting client query/params', async () => {
       const req = {
-        user: { id: 'usr-alice' },
+        user: {
+          id: 'usr-alice',
+          app_metadata: {},
+          user_metadata: {},
+          aud: 'authenticated',
+          created_at: '',
+        },
         sessionId: 'token-sig-current',
         headers: {},
-      };
+      } as AuthenticatedRequest;
 
       const response = await authController.getSecurityActivity(req, '1', '20');
       expect(response.success).toBe(true);
@@ -206,7 +265,9 @@ describe('Security Activity Tests (Phase P3)', () => {
         expect(json).not.toContain('sensitive_token');
         expect(json).not.toContain('password_hash');
         expect(json).not.toContain('raw_passwords_leak');
-        expect((item as any).details).toBeUndefined();
+        expect(
+          (item as unknown as Record<string, unknown>).details,
+        ).toBeUndefined();
       }
     });
   });

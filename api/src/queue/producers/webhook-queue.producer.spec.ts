@@ -1,3 +1,4 @@
+import type { Queue } from 'bullmq';
 import { WEBHOOK_JOB_NAMES } from '../interfaces/webhook-jobs';
 import {
   WEBHOOK_DEFAULT_JOB_OPTS,
@@ -6,18 +7,23 @@ import {
 
 describe('WebhookQueueProducer Suite', () => {
   let producer: WebhookQueueProducer;
-  let mockQueue: any;
+  let mockQueue: { add: jest.Mock };
 
   beforeEach(() => {
     mockQueue = {
-      add: jest.fn().mockImplementation(async (name, data, opts) => ({
-        id: opts?.jobId || 'mock-job-id-123',
-        name,
-        data,
-        opts,
-      })),
+      add: jest
+        .fn()
+        .mockImplementation(
+          (name: string, data: unknown, opts?: { jobId?: string }) =>
+            Promise.resolve({
+              id: opts?.jobId || 'mock-job-id-123',
+              name,
+              data,
+              opts,
+            }),
+        ),
     };
-    producer = new WebhookQueueProducer(mockQueue);
+    producer = new WebhookQueueProducer(mockQueue as unknown as Queue);
   });
 
   it('should indicate queue is available when injected', () => {
@@ -59,7 +65,7 @@ describe('WebhookQueueProducer Suite', () => {
           tenantId: 'tenant-cust-1',
           userId: 'system',
           correlationId: 'corr-wh-1',
-          timestamp: expect.any(String),
+          timestamp: expect.any(String) as unknown,
           jobId: 'billing-webhook:evt_rzp_123456',
           amount: 294400,
           currency: 'INR',
@@ -85,7 +91,7 @@ describe('WebhookQueueProducer Suite', () => {
         currency: 'INR',
       });
 
-      const enqueuedData = mockQueue.add.mock.calls[0][1];
+      const enqueuedData = (mockQueue.add.mock.calls[0] as unknown[])[1];
       expect(enqueuedData).not.toHaveProperty('secret');
       expect(enqueuedData).not.toHaveProperty('webhookSecret');
       expect(enqueuedData).not.toHaveProperty('signature');

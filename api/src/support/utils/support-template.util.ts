@@ -22,7 +22,7 @@ export function buildFallbackSupportTicket(params: {
   category?: string;
   priority: string;
   description: string;
-  diagnostics: any;
+  diagnostics: Record<string, unknown> | undefined;
   attachments: { filename: string; content: Buffer; contentType?: string }[];
   estimatedResponseTime: string;
 }): SupportTicketRecord {
@@ -68,7 +68,7 @@ export function buildSupportEmailHtml(params: {
   category: string;
   priority: string;
   description: string;
-  diagnostics: any;
+  diagnostics: Record<string, unknown> | undefined;
   userEmail: string;
   userName: string;
   userId: string;

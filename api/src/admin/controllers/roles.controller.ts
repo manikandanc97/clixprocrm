@@ -15,10 +15,16 @@ import {
 } from '@nestjs/common';
 import * as z from 'zod';
 import { AalGuard } from '../../auth/aal.guard';
+import { AuthorizationService } from '../../auth/authorization/authorization.service';
 import { Permissions } from '../../auth/permissions.decorator';
 import { PermissionsGuard } from '../../auth/permissions.guard';
 import { SupabaseAuthGuard } from '../../auth/supabase.guard';
 import { TenantGuard } from '../../auth/tenant.guard';
+import {
+  assertTenantRequest,
+  getRequestUserAgent,
+  type TenantRequest,
+} from '../../common/types/request.types';
 import {
   checkRateLimit,
   getClientIp,
@@ -75,11 +81,13 @@ const reassignDeleteSchema = z.object({
   replacementRoleId: z.string().min(1, 'Replacement role ID is required'),
 });
 
-import { AuthorizationService } from '../../auth/authorization/authorization.service';
-
 const transferOwnerSchema = z.object({
   newOwnerUserId: z.string().min(1, 'New owner user ID is required'),
 });
+
+function getZodErrorMessage(error: z.ZodError): string {
+  return error.issues[0]?.message || 'Validation failed';
+}
 
 @Controller('crm/roles')
 @UseGuards(SupabaseAuthGuard, TenantGuard, PermissionsGuard, AalGuard)
@@ -91,21 +99,24 @@ export class RolesController {
 
   @Get()
   @Permissions('Roles')
-  async getRoles(@Req() req: any) {
+  async getRoles(@Req() req: TenantRequest) {
+    assertTenantRequest(req);
     const data = await this.rolesService.getRoles(req.tenantId);
     return { success: true, data };
   }
 
   @Get(':id')
   @Permissions('Roles')
-  async getRoleById(@Req() req: any, @Param('id') id: string) {
+  async getRoleById(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const data = await this.rolesService.getRoleById(req.tenantId, id);
     return { success: true, data };
   }
 
   @Post()
   @Permissions('Roles')
-  async createRole(@Req() req: any, @Body() body: any) {
+  async createRole(@Req() req: TenantRequest, @Body() body: unknown) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `admin_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.ADMIN);
@@ -133,20 +144,21 @@ export class RolesController {
 
     try {
       const parsedData = roleSchema.parse(body);
-      const userAgent = req.headers['user-agent'] || '';
+      const userAgent = getRequestUserAgent(req);
+      const actorUserId = req.user.id || req.user.sub || '';
       const data = await this.rolesService.createRole(
         req.tenantId,
-        req.user.id,
+        actorUserId,
         currentUserRole,
         parsedData,
         ip,
         userAgent,
       );
       return { success: true, data, message: 'Role created successfully' };
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
         throw new HttpException(
-          { success: false, message: (error as any).errors[0].message },
+          { success: false, message: getZodErrorMessage(error) },
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -157,10 +169,11 @@ export class RolesController {
   @Put(':id')
   @Permissions('Roles')
   async updateRole(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: unknown,
   ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `admin_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.ADMIN);
@@ -188,10 +201,11 @@ export class RolesController {
 
     try {
       const parsedData = roleUpdateSchema.parse(body);
-      const userAgent = req.headers['user-agent'] || '';
+      const userAgent = getRequestUserAgent(req);
+      const actorUserId = req.user.id || req.user.sub || '';
       const data = await this.rolesService.updateRole(
         req.tenantId,
-        req.user.id,
+        actorUserId,
         id,
         currentUserRole,
         parsedData,
@@ -199,10 +213,10 @@ export class RolesController {
         userAgent,
       );
       return { success: true, message: 'Role updated successfully', data };
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
         throw new HttpException(
-          { success: false, message: (error as any).errors[0].message },
+          { success: false, message: getZodErrorMessage(error) },
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -213,10 +227,11 @@ export class RolesController {
   @Patch(':id/status')
   @Permissions('Roles')
   async toggleRoleStatus(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: unknown,
   ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `admin_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.ADMIN);
@@ -244,10 +259,11 @@ export class RolesController {
 
     try {
       const parsed = statusToggleSchema.parse(body);
-      const userAgent = req.headers['user-agent'] || '';
+      const userAgent = getRequestUserAgent(req);
+      const actorUserId = req.user.id || req.user.sub || '';
       const data = await this.rolesService.toggleRoleStatus(
         req.tenantId,
-        req.user.id,
+        actorUserId,
         id,
         parsed.isActive,
         ip,
@@ -258,10 +274,10 @@ export class RolesController {
         data,
         message: `Role ${parsed.isActive ? 'activated' : 'deactivated'} successfully`,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
         throw new HttpException(
-          { success: false, message: (error as any).errors[0].message },
+          { success: false, message: getZodErrorMessage(error) },
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -272,11 +288,12 @@ export class RolesController {
   @Delete(':id')
   @Permissions('Roles')
   async deleteRole(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
     @Query('replacementRoleId') replacementQuery?: string,
-    @Body() body?: any,
+    @Body() body?: { replacementRoleId?: string },
   ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `delete_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.DELETE);
@@ -303,11 +320,12 @@ export class RolesController {
     }
 
     const replacementRoleId = replacementQuery || body?.replacementRoleId;
-    const userAgent = req.headers['user-agent'] || '';
+    const userAgent = getRequestUserAgent(req);
 
+    const actorUserId = req.user.id || req.user.sub || '';
     const result = await this.rolesService.deleteRole(
       req.tenantId,
-      req.user.id,
+      actorUserId,
       id,
       replacementRoleId,
       ip,
@@ -319,10 +337,11 @@ export class RolesController {
   @Post(':id/reassign-and-delete')
   @Permissions('Roles')
   async reassignAndDeleteRole(
-    @Req() req: any,
+    @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: unknown,
   ) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `delete_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.DELETE);
@@ -350,20 +369,21 @@ export class RolesController {
 
     try {
       const parsed = reassignDeleteSchema.parse(body);
-      const userAgent = req.headers['user-agent'] || '';
+      const userAgent = getRequestUserAgent(req);
+      const actorUserId = req.user.id || req.user.sub || '';
       const result = await this.rolesService.deleteRole(
         req.tenantId,
-        req.user.id,
+        actorUserId,
         id,
         parsed.replacementRoleId,
         ip,
         userAgent,
       );
       return result;
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
         throw new HttpException(
-          { success: false, message: (error as any).errors[0].message },
+          { success: false, message: getZodErrorMessage(error) },
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -373,7 +393,8 @@ export class RolesController {
 
   @Post(':id/duplicate')
   @Permissions('Roles')
-  async duplicateRole(@Req() req: any, @Param('id') id: string) {
+  async duplicateRole(@Req() req: TenantRequest, @Param('id') id: string) {
+    assertTenantRequest(req);
     const ip = getClientIp(req);
     const identifier = `admin_${ip}`;
     const rateLimit = await checkRateLimit(identifier, RATE_LIMITS.ADMIN);
@@ -399,10 +420,11 @@ export class RolesController {
       );
     }
 
-    const userAgent = req.headers['user-agent'] || '';
+    const userAgent = getRequestUserAgent(req);
+    const actorUserId = req.user.id || req.user.sub || '';
     const data = await this.rolesService.duplicateRole(
       req.tenantId,
-      req.user.id,
+      actorUserId,
       id,
       ip,
       userAgent,
@@ -411,7 +433,8 @@ export class RolesController {
   }
 
   @Post('transfer-owner')
-  async transferOwnership(@Req() req: any, @Body() body: any) {
+  async transferOwnership(@Req() req: TenantRequest, @Body() body: unknown) {
+    assertTenantRequest(req);
     if (!req.isSuperAdmin && !req.isOrgOwner) {
       throw new HttpException(
         {
@@ -426,13 +449,14 @@ export class RolesController {
     try {
       const parsed = transferOwnerSchema.parse(body);
       const ip = getClientIp(req);
-      const userAgent = req.headers['user-agent'] || '';
+      const userAgent = getRequestUserAgent(req);
+      const actorUserId = req.user.id || req.user.sub || '';
       const result = await this.authService.transferOrganizationOwnership(
         req.tenantId,
-        req.user.id || req.user.sub,
+        actorUserId,
         parsed.newOwnerUserId,
         {
-          actorUserId: req.user.id || req.user.sub,
+          actorUserId,
           ipAddress: ip,
           userAgent,
         },
@@ -442,10 +466,10 @@ export class RolesController {
         message: 'Organization ownership transferred successfully.',
         data: result,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
         throw new HttpException(
-          { success: false, message: (error as any).errors[0].message },
+          { success: false, message: getZodErrorMessage(error) },
           HttpStatus.BAD_REQUEST,
         );
       }
