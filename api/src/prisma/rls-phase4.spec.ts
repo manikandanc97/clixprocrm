@@ -581,7 +581,7 @@ describe('RLS Phase 4 — Final Access Path Remediation & Isolation Tests', () =
       mockPrisma.tenant.groupBy.mockResolvedValue([]);
 
       await service.getPlatformOverview();
-      expect(mockPrisma.tenant.groupBy).toHaveBeenCalled();
+      expect(mockPrisma.$queryRaw).toHaveBeenCalled();
       expect(mockPrisma.platformInvoice.aggregate).toHaveBeenCalled();
     });
 

@@ -9,6 +9,8 @@ import { TenantContextService } from './tenant-context.service';
 })
 export class TenantContextModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(TenantContextMiddleware).forRoutes('*');
+    // Named wildcard syntax is required by path-to-regexp v8/Nest 11.
+    // Braces preserve matching of both the API root and all nested routes.
+    consumer.apply(TenantContextMiddleware).forRoutes('{*splat}');
   }
 }

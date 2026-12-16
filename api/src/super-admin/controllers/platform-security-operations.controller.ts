@@ -61,6 +61,19 @@ export class PlatformSecurityOperationsController {
     }
 
     if (
+      typeof this.queueMetricsService.isAvailable === 'function' &&
+      !this.queueMetricsService.isAvailable()
+    ) {
+      const data = await this.queueMetricsService.getAggregateMetrics();
+      return {
+        success: false,
+        data,
+        message:
+          'Queue functionality is unavailable: Redis is not configured or offline',
+      };
+    }
+
+    if (
       queueName &&
       Object.values(QUEUE_NAMES).includes(queueName as QueueName)
     ) {
@@ -88,6 +101,18 @@ export class PlatformSecurityOperationsController {
         success: false,
         data: [],
         message: 'QueueMetricsService is not available',
+      };
+    }
+
+    if (
+      typeof this.queueMetricsService.isAvailable === 'function' &&
+      !this.queueMetricsService.isAvailable()
+    ) {
+      return {
+        success: false,
+        data: [],
+        message:
+          'Queue functionality is unavailable: Redis is not configured or offline',
       };
     }
 
@@ -133,6 +158,17 @@ export class PlatformSecurityOperationsController {
       };
     }
 
+    if (
+      typeof this.queueMetricsService.isAvailable === 'function' &&
+      !this.queueMetricsService.isAvailable()
+    ) {
+      return {
+        success: false,
+        message:
+          'Queue functionality is unavailable: Redis is not configured or offline',
+      };
+    }
+
     const result = await this.queueMetricsService.retryDeadLetterJob(
       queueName as QueueName,
       jobId,
@@ -154,6 +190,17 @@ export class PlatformSecurityOperationsController {
       return {
         success: false,
         message: 'QueueMetricsService is not available',
+      };
+    }
+
+    if (
+      typeof this.queueMetricsService.isAvailable === 'function' &&
+      !this.queueMetricsService.isAvailable()
+    ) {
+      return {
+        success: false,
+        message:
+          'Queue functionality is unavailable: Redis is not configured or offline',
       };
     }
 

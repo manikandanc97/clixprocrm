@@ -106,6 +106,7 @@ export class DashboardService {
         const [
           summaryRaw,
           monthlySalesRaw,
+          monthlyLeadRevenueRaw,
           sparklinesRaw,
           recentDeals,
           recentQuotations,
@@ -181,7 +182,27 @@ export class DashboardService {
           GROUP BY (EXTRACT(MONTH FROM "updatedAt")::int - 1)
         `,
 
-          // 3. 7-Day Deals, Revenue, and Leads Sparklines (Aggregated in SQL)
+          // 3. Revenue chart series previously fetched through the full
+          // analytics endpoint. Keep its exact Lead/WON semantics while
+          // sharing this request's existing RLS transaction.
+          tx.$queryRaw<
+            Array<{
+              month_index: number;
+              revenue: number;
+            }>
+          >`
+          SELECT
+            (EXTRACT(MONTH FROM "updatedAt")::int - 1) AS month_index,
+            COALESCE(SUM("value"), 0)::float AS revenue
+          FROM "Lead"
+          WHERE "tenantId" = ${tenantId}
+            AND "deletedAt" IS NULL
+            AND "stage" = 'WON'::"LeadStage"
+            AND "updatedAt" >= ${startOfCurrentYear}
+          GROUP BY (EXTRACT(MONTH FROM "updatedAt")::int - 1)
+        `,
+
+          // 4. 7-Day Deals, Revenue, and Leads Sparklines (Aggregated in SQL)
           tx.$queryRaw<
             Array<{
               day_date: Date;
@@ -451,6 +472,20 @@ export class DashboardService {
           positive: targetChange >= 100,
         };
 
+        const monthlyTarget =
+          targetValue > 0 ? Math.round(targetValue / 12) : 0;
+        const revenueOverview = months.map((month) => ({
+          name: month,
+          target: monthlyTarget,
+          revenue: 0,
+        }));
+        for (const row of monthlyLeadRevenueRaw) {
+          const monthIndex = Number(row.month_index);
+          if (monthIndex >= 0 && monthIndex < 12) {
+            revenueOverview[monthIndex].revenue = Number(row.revenue || 0);
+          }
+        }
+
         return {
           stats: dashboardStats,
           recentActivities,
@@ -461,6 +496,7 @@ export class DashboardService {
           liveTrafficGrowth: 0,
           activeUsersGrowth: 0,
           revenueTarget,
+          revenueOverview,
         };
       });
     });

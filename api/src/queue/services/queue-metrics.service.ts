@@ -69,6 +69,15 @@ export class QueueMetricsService implements OnModuleInit {
     }
   }
 
+  public isAvailable(): boolean {
+    return Boolean(
+      this.emailQueue &&
+      this.importQueue &&
+      this.webhookQueue &&
+      this.mediaQueue,
+    );
+  }
+
   /**
    * Resolves the BullMQ Queue instance for a given QueueName.
    */

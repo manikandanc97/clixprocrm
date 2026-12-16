@@ -393,10 +393,16 @@ describe('DashboardService Phase 3', () => {
   });
 
   it('getDashboardData: ORM queries use tx, not prisma directly', async () => {
-    await service.getDashboardData('tenant-dash-C');
+    const result = await service.getDashboardData('tenant-dash-C');
     // deal.findMany, quotation.findMany, task.findMany, revenueTarget.findFirst go through tx
     expect(txMock.deal.findMany).toHaveBeenCalled();
     expect(prismaMock.deal.findMany).not.toHaveBeenCalled();
+    // The exact revenue chart series now shares this transaction instead of
+    // opening a second guarded /crm/analytics request (6 more application SQL
+    // statements plus another RLS transaction boundary).
+    expect(txMock.$queryRaw).toHaveBeenCalledTimes(4);
+    expect(prismaMock.withTenantContext).toHaveBeenCalledTimes(1);
+    expect(result.revenueOverview).toHaveLength(12);
   });
 
   it('getEmployeeDashboardData: calls withTenantContext', async () => {

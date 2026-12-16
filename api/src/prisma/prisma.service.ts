@@ -22,6 +22,18 @@ export interface TenantContextOptions {
   timeout?: number;
 }
 
+export type PrismaQueryKind = 'transaction' | 'application';
+
+/** Classifies Prisma protocol commands without hiding their latency. */
+export function classifyPrismaQuery(query: string): PrismaQueryKind {
+  const command = query.trim().split(/\s+/, 1)[0]?.toUpperCase();
+  return ['BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE'].includes(
+    command,
+  )
+    ? 'transaction'
+    : 'application';
+}
+
 @Injectable()
 export class PrismaService
   extends PrismaClient<
@@ -63,8 +75,19 @@ export class PrismaService
     ) {
       this.$on('query', (e: Prisma.QueryEvent) => {
         if (e.duration > 100) {
-          // Only log slow queries to avoid spam (never log query params)
-          this.logger.warn(`Slow Query [${e.duration}ms]: ${e.query}`);
+          // Keep the same threshold and visibility, but do not attribute slow
+          // BEGIN/COMMIT round trips to application SQL.
+          if (classifyPrismaQuery(e.query) === 'transaction') {
+            const command = e.query.trim().split(/\s+/, 1)[0]?.toUpperCase();
+            this.logger.warn(
+              `Slow Transaction Command [${e.duration}ms]: ${command}`,
+            );
+          } else {
+            // Never log query parameters.
+            this.logger.warn(
+              `Slow Application Query [${e.duration}ms]: ${e.query}`,
+            );
+          }
         }
       });
     }

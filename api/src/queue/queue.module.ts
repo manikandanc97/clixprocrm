@@ -1,6 +1,12 @@
 import { BullModule } from '@nestjs/bullmq';
-import { Global, Logger, Module, forwardRef } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import {
+  DynamicModule,
+  Global,
+  Logger,
+  Module,
+  Provider,
+  forwardRef,
+} from '@nestjs/common';
 import { BillingModule } from '../common/billing/billing.module';
 import { EmailModule } from '../email/email.module';
 import { LeadsModule } from '../leads/leads.module';
@@ -76,95 +82,71 @@ function parseRedisUrl(redisUrl: string) {
     };
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    logger.error(`Failed to parse REDIS_URL ("${redisUrl}"): ${errorMsg}`);
+    logger.error(`Failed to parse REDIS_URL: ${errorMsg}`);
     throw err;
   }
 }
 
+const queueProducersAndMetrics: Provider[] = [
+  EmailQueueProducer,
+  ImportQueueProducer,
+  WebhookQueueProducer,
+  MediaQueueProducer,
+  QueueMetricsService,
+];
+
 @Global()
-@Module({
-  imports: [
-    PrismaModule,
-    forwardRef(() => LeadsModule),
-    forwardRef(() => BillingModule),
-    forwardRef(() => WorkspaceModule),
-    forwardRef(() => EmailModule),
-    BullModule.forRootAsync({
-      imports: [ConfigModule],
-      inject: [ConfigService],
-      useFactory: (configService: ConfigService) => {
-        const isProduction =
-          configService.get<string>('NODE_ENV') === 'production';
-        const redisUrl = configService.get<string>('REDIS_URL');
+@Module({})
+export class QueueModule {
+  static register(): DynamicModule {
+    const isProduction = process.env.NODE_ENV === 'production';
+    const redisUrl = process.env.REDIS_URL;
+    const redisAvailable = process.env.REDIS_RUNTIME_AVAILABLE === 'true';
 
-        if (!redisUrl) {
-          if (isProduction) {
-            const msg =
-              '[FATAL] REDIS_URL environment variable is mandatory for BullMQ queue operations in production.';
-            logger.error(msg);
-            throw new Error(msg);
-          }
-          logger.warn(
-            '[QUEUE] REDIS_URL not configured. BullMQ local fallback (127.0.0.1:6379) configured with zero-retry fail-fast for non-production environment. Start local Redis or configure REDIS_URL in .env to process asynchronous background queue jobs.',
-          );
-          return {
-            connection: {
-              host: '127.0.0.1',
-              port: 6379,
-              maxRetriesPerRequest: null,
-              enableReadyCheck: false,
-              lazyConnect: true,
-              enableOfflineQueue: false,
-              retryStrategy: () => null,
-            },
-          };
-        }
+    if (isProduction && (!redisUrl || !redisAvailable)) {
+      throw new Error(
+        '[FATAL] Production requires a configured and reachable REDIS_URL for BullMQ.',
+      );
+    }
 
-        logger.log('[QUEUE] Initializing BullMQ Redis TCP connection');
-        const connectionOptions = parseRedisUrl(redisUrl);
+    if (!redisUrl || !redisAvailable) {
+      logger.warn(
+        '[QUEUE] BullMQ unavailable: Redis was not configured or did not pass the startup check. Producers report unavailable and no queue clients or workers were created.',
+      );
+      return {
+        module: QueueModule,
+        global: true,
+        providers: queueProducersAndMetrics,
+        exports: queueProducersAndMetrics,
+      };
+    }
 
-        return {
-          connection: connectionOptions,
-        };
-      },
-    }),
-    BullModule.registerQueue(
-      {
-        name: QUEUE_NAMES.EMAIL,
-      },
-      {
-        name: QUEUE_NAMES.IMPORT,
-      },
-      {
-        name: QUEUE_NAMES.WEBHOOK,
-      },
-      {
-        name: QUEUE_NAMES.MEDIA,
-      },
-    ),
-  ],
-  providers: [
-    EmailQueueProducer,
-    EmailQueueProcessor,
-    ImportQueueProducer,
-    ImportQueueProcessor,
-    WebhookQueueProducer,
-    WebhookQueueProcessor,
-    MediaQueueProducer,
-    MediaQueueProcessor,
-    QueueMetricsService,
-  ],
-  exports: [
-    BullModule,
-    EmailQueueProducer,
-    EmailQueueProcessor,
-    ImportQueueProducer,
-    ImportQueueProcessor,
-    WebhookQueueProducer,
-    WebhookQueueProcessor,
-    MediaQueueProducer,
-    MediaQueueProcessor,
-    QueueMetricsService,
-  ],
-})
-export class QueueModule {}
+    const processors: Provider[] = [
+      EmailQueueProcessor,
+      ImportQueueProcessor,
+      WebhookQueueProcessor,
+      MediaQueueProcessor,
+    ];
+
+    return {
+      module: QueueModule,
+      global: true,
+      imports: [
+        PrismaModule,
+        forwardRef(() => LeadsModule),
+        forwardRef(() => BillingModule),
+        forwardRef(() => WorkspaceModule),
+        forwardRef(() => EmailModule),
+        BullModule.forRoot({ connection: parseRedisUrl(redisUrl) }),
+        BullModule.registerQueue(
+          { name: QUEUE_NAMES.EMAIL },
+          { name: QUEUE_NAMES.IMPORT },
+          { name: QUEUE_NAMES.WEBHOOK },
+          { name: QUEUE_NAMES.MEDIA },
+        ),
+      ],
+      providers: [...queueProducersAndMetrics, ...processors],
+      exports: [BullModule, ...queueProducersAndMetrics, ...processors],
+    };
+  }
+}

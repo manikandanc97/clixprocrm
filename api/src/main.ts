@@ -8,18 +8,117 @@ try {
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { ConsoleLogger, Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import {
   FastifyAdapter,
   NestFastifyApplication,
 } from '@nestjs/platform-fastify';
-import { AppModule } from './app.module';
+import { config as loadDotEnv } from 'dotenv';
+import Redis from 'ioredis';
+import { join } from 'path';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { SecurityConfigValidator } from './common/utils/security-config.validator';
 
+const noisyStartupContexts = new Set([
+  'InstanceLoader',
+  'RoutesResolver',
+  'RouterExplorer',
+]);
+
+class ApplicationLogger extends ConsoleLogger {
+  log(message: unknown, ...optionalParams: unknown[]): void {
+    const context = optionalParams.at(-1);
+    if (typeof context === 'string' && noisyStartupContexts.has(context)) {
+      return;
+    }
+    super.log(message, ...optionalParams);
+  }
+}
+
+type RedisStartupStatus = 'connected' | 'not configured' | 'unavailable';
+
+function loadEnvironment(): void {
+  const apiRoot = join(__dirname, '..');
+  loadDotEnv({
+    path: [join(apiRoot, '.env.local'), join(apiRoot, '.env')],
+    quiet: true,
+  });
+}
+
+async function checkRedisAtStartup(
+  logger: Logger,
+): Promise<RedisStartupStatus> {
+  const redisUrl = process.env.REDIS_URL;
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  if (!redisUrl) {
+    process.env.REDIS_RUNTIME_AVAILABLE = 'false';
+    if (isProduction) {
+      throw new Error('[FATAL] REDIS_URL is mandatory in production.');
+    }
+    return 'not configured';
+  }
+
+  const parsedUrl = new URL(redisUrl);
+  if (!['redis:', 'rediss:'].includes(parsedUrl.protocol)) {
+    throw new Error(
+      '[FATAL] REDIS_URL must use the redis:// or rediss:// protocol.',
+    );
+  }
+  const isLocal = ['localhost', '127.0.0.1', '::1'].includes(
+    parsedUrl.hostname,
+  );
+  if (
+    !isProduction &&
+    !isLocal &&
+    process.env.ALLOW_REMOTE_REDIS_IN_DEVELOPMENT !== 'true'
+  ) {
+    process.env.REDIS_RUNTIME_AVAILABLE = 'false';
+    logger.warn(
+      '[QUEUE] Remote REDIS_URL refused outside production. Set ALLOW_REMOTE_REDIS_IN_DEVELOPMENT=true only for an explicitly isolated non-production Redis instance.',
+    );
+    return 'unavailable';
+  }
+
+  const client = new Redis(redisUrl, {
+    lazyConnect: true,
+    enableOfflineQueue: false,
+    maxRetriesPerRequest: 0,
+    connectTimeout: 1500,
+    retryStrategy: () => null,
+  });
+  // The readiness result is reported once below; consuming this event prevents
+  // ioredis from emitting unhandled, repeated connection stack traces.
+  client.on('error', () => undefined);
+
+  try {
+    await client.connect();
+    await client.ping();
+    await client.quit();
+    process.env.REDIS_RUNTIME_AVAILABLE = 'true';
+    return 'connected';
+  } catch (error: unknown) {
+    client.disconnect(false);
+    process.env.REDIS_RUNTIME_AVAILABLE = 'false';
+    if (isProduction) {
+      throw new Error(
+        `[FATAL] Production Redis readiness check failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return 'unavailable';
+  }
+}
+
 async function bootstrap() {
+  loadEnvironment();
+  const applicationLogger = new ApplicationLogger('ClixProCRM', {
+    logLevels: ['log', 'warn', 'error'],
+  });
   const logger = new Logger('Bootstrap');
+
+  const redisStatus = await checkRedisAtStartup(logger);
+  process.env.REDIS_RUNTIME_STATUS = redisStatus;
 
   // Comprehensive fail-fast startup security validation
   const validation = SecurityConfigValidator.validateEnvironment();
@@ -30,12 +129,15 @@ async function bootstrap() {
     process.exit(1);
   }
 
+  // Import after environment and Redis readiness are known so QueueModule can
+  // omit all BullMQ clients/workers in safe development mode.
+  const { AppModule } = await import('./app.module.js');
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({
       bodyLimit: 30 * 1024 * 1024, // 30MB
     }),
-    { rawBody: true },
+    { rawBody: true, logger: applicationLogger },
   );
 
   // Register fastify-multipart to support file uploads
@@ -145,8 +247,31 @@ async function bootstrap() {
 
   const port = parseInt(process.env.PORT || '4000', 10);
   await app.listen(port, '0.0.0.0');
+  const environment = process.env.NODE_ENV || 'development';
+  const queueStatus =
+    process.env.REDIS_RUNTIME_AVAILABLE === 'true'
+      ? 'available'
+      : 'unavailable';
   logger.log(
-    `ClixPro CRM API server running on port ${port} (0.0.0.0:${port})`,
+    `[STARTUP] API port=${port} | Database=connected | Redis=${redisStatus} | Queues=${queueStatus} | Environment=${environment}`,
   );
 }
-void bootstrap();
+void bootstrap().catch((error: unknown) => {
+  const logger = new Logger('Bootstrap');
+  logger.error(
+    error instanceof Error ? error.message : 'Unexpected startup failure',
+  );
+  const port = parseInt(process.env.PORT || '4000', 10);
+  const environment = process.env.NODE_ENV || 'development';
+  const redisStatus =
+    process.env.REDIS_RUNTIME_STATUS ||
+    (process.env.REDIS_URL ? 'unavailable' : 'not configured');
+  const queueStatus =
+    process.env.REDIS_RUNTIME_AVAILABLE === 'true'
+      ? 'available'
+      : 'unavailable';
+  logger.error(
+    `[STARTUP FAILED] API port=${port} | Database=unavailable | Redis=${redisStatus} | Queues=${queueStatus} | Environment=${environment}`,
+  );
+  process.exitCode = 1;
+});

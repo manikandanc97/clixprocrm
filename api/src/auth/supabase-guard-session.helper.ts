@@ -10,7 +10,10 @@ import { getClientIp } from '../common/utils/rate-limit.util';
 import { getSessionTimeoutConfig } from '../common/utils/session-config.util';
 import { NotificationsService } from '../notifications/services/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { markSessionRevokedDistributed } from './distributed-auth-cache.util';
+import {
+  coalesceInFlight,
+  markSessionRevokedDistributed,
+} from './distributed-auth-cache.util';
 import {
   AuthenticatedUser,
   DbAuthUserSnapshot,
@@ -357,16 +360,28 @@ export async function validateOrRegisterDbSession(params: {
     }
 
     if (now - sessionLastActiveAt > lastActiveThrottleMs) {
+      const activityCutoff = new Date(now - lastActiveThrottleMs);
+      await coalesceInFlight(`session-activity:${sessionId}`, () =>
+        prisma.userSession
+          .updateMany({
+            // The predicate makes the throttle safe across API instances. The
+            // in-flight coalescer removes duplicate commands in this process;
+            // only the first instance to satisfy this predicate may write.
+            where: {
+              sessionId,
+              revokedAt: null,
+              lastActiveAt: { lte: activityCutoff },
+            },
+            data: {
+              lastActiveAt: new Date(now),
+              ipAddress: typeof ip === 'string' ? ip : null,
+            },
+          })
+          .catch(() => ({ count: 0 })),
+      );
+      // Keep the response/cache view fresh even when another concurrent
+      // request won the conditional update.
       sessionLastActiveAt = now;
-      await prisma.userSession
-        .update({
-          where: { sessionId },
-          data: {
-            lastActiveAt: new Date(),
-            ipAddress: typeof ip === 'string' ? ip : null,
-          },
-        })
-        .catch(() => {});
     }
 
     return { sessionCreatedAt, sessionLastActiveAt, isSessionRemembered };

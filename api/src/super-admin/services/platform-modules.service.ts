@@ -39,23 +39,30 @@ export class PlatformModulesService {
     }
 
     try {
-      // Backfill any records created before the navigationScope column existed
-      await this.prisma.platformModule
-        .updateMany({
-          where: { navigationScope: '' },
-          data: { navigationScope: 'TENANT_CRM' },
-        })
-        .catch(() => {
-          /* ignore if column doesn't exist yet during migration */
-        });
-
-      const existingCount = await this.prisma.platformModule.count({
+      let existingCount = await this.prisma.platformModule.count({
         where: { navigationScope: 'TENANT_CRM' },
       });
 
       if (existingCount >= DEFAULT_TENANT_CRM_MODULES.length) {
         this.isTenantCrmSeeded = true;
         return existingCount;
+      }
+
+      // Legacy scope repair belongs to the exceptional initialization path,
+      // never the normal navigation read. This preserves upgrades from the
+      // pre-navigationScope schema without issuing UPDATE on every request.
+      const repaired = await this.prisma.platformModule.updateMany({
+        where: { navigationScope: '' },
+        data: { navigationScope: 'TENANT_CRM' },
+      });
+      if (repaired.count > 0) {
+        existingCount = await this.prisma.platformModule.count({
+          where: { navigationScope: 'TENANT_CRM' },
+        });
+        if (existingCount >= DEFAULT_TENANT_CRM_MODULES.length) {
+          this.isTenantCrmSeeded = true;
+          return existingCount;
+        }
       }
 
       const existingModules = await this.prisma.platformModule.findMany({
@@ -565,17 +572,30 @@ export class PlatformModulesService {
     role?: string;
     permissions?: string[];
   }) {
-    await this.seedDefaultModulesIfEmpty();
-
     // CRITICAL: only TENANT_CRM scope — never return Super Admin nav items to the CRM sidebar
-    const modules = await this.prisma.platformModule.findMany({
+    let modules = await this.prisma.platformModule.findMany({
       where: {
         navigationScope: 'TENANT_CRM',
-        isEnabled: true,
-        isVisible: true,
       },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
+
+    // Initialization is exceptional, not part of the normal read path. This
+    // keeps navigation read-only after the canonical set exists while still
+    // self-healing a new or partially initialized installation.
+    if (modules.length < DEFAULT_TENANT_CRM_MODULES.length) {
+      await this.seedDefaultModulesIfEmpty();
+      modules = await this.prisma.platformModule.findMany({
+        where: {
+          navigationScope: 'TENANT_CRM',
+        },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      });
+    } else {
+      this.isTenantCrmSeeded = true;
+    }
+
+    modules = modules.filter((module) => module.isEnabled && module.isVisible);
 
     const isSuperAdmin = userContext?.isSuperAdmin === true;
     const roleUpper = (userContext?.role || '').toUpperCase();
@@ -611,29 +631,26 @@ export class PlatformModulesService {
   // ============================================================
 
   async getSuperAdminNavigationMenu() {
-    const modules = await this.prisma.platformModule.findMany({
+    let modules = await this.prisma.platformModule.findMany({
       where: {
         navigationScope: 'SUPER_ADMIN',
-        isEnabled: true,
-        isVisible: true,
       },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
 
     if (modules.length >= DEFAULT_SUPER_ADMIN_NAV_MENUS.length) {
       this.isSuperAdminSeeded = true;
-      return modules;
+      return modules.filter((module) => module.isEnabled && module.isVisible);
     }
 
     await this.seedSuperAdminMenusIfEmpty();
 
-    return this.prisma.platformModule.findMany({
+    modules = await this.prisma.platformModule.findMany({
       where: {
         navigationScope: 'SUPER_ADMIN',
-        isEnabled: true,
-        isVisible: true,
       },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
+    return modules.filter((module) => module.isEnabled && module.isVisible);
   }
 }

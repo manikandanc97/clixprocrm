@@ -284,20 +284,26 @@ export class SupportService {
     // 5. Send support notification email (Enqueues to BullMQ crm-email-queue with fallback)
     if (this.emailQueueProducer && this.emailQueueProducer.isQueueAvailable()) {
       try {
-        await this.emailQueueProducer.enqueueSupportTicketEmail({
-          tenantId: tenantId || 'system',
-          userId: userId || 'system',
-          ticketId,
-          subject,
-          category,
-          priority,
-          description,
-          diagnostics,
-          userEmail,
-          userName,
-          attachmentsCount: attachments.length,
-        });
-        return { ticketId, estimatedResponseTime, ticket: createdRecord };
+        const enqueueResult =
+          await this.emailQueueProducer.enqueueSupportTicketEmail({
+            tenantId: tenantId || 'system',
+            userId: userId || 'system',
+            ticketId,
+            subject,
+            category,
+            priority,
+            description,
+            diagnostics,
+            userEmail,
+            userName,
+            attachmentsCount: attachments.length,
+          });
+        if (enqueueResult.enqueued) {
+          return { ticketId, estimatedResponseTime, ticket: createdRecord };
+        }
+        this.logger.warn(
+          `Support ticket email queue unavailable for ${ticketId}; attempting direct send`,
+        );
       } catch (queueErr: unknown) {
         this.logger.warn(
           `Failed to enqueue support ticket email for ${ticketId}, attempting direct send: ${getErrorMessage(queueErr)}`,

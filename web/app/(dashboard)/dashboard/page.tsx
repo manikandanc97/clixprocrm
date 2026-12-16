@@ -12,7 +12,6 @@ import {
   useHotLeads,
   useCustomers,
 } from "@/shared/hooks/use-dashboard";
-import { useAnalytics } from "@/shared/hooks/use-analytics";
 import { Button } from "@/shared/ui/button";
 import { CRMPageContainer } from "@/shared/components/crm/CRMPageContainer";
 import { useCRMStore } from "@/shared/store/useCRMStore";
@@ -37,11 +36,11 @@ const RecentCustomers = dynamic(() => import("@/features/dashboard/components/Re
 
 // Specific Widget Components
 const RevenueChartWidget = () => {
-  const { data: analyticsData, isLoading, isError, refetch } = useAnalytics();
+  const { data: dashboardData, isLoading, isError, refetch } = useDashboardData();
   
   const chartData = useMemo(() => {
-    return analyticsData?.revenueOverview?.map(r => ({ name: r.name, total: r.revenue })) || [];
-  }, [analyticsData?.revenueOverview]);
+    return dashboardData?.revenueOverview?.map(r => ({ name: r.name, total: r.revenue })) || [];
+  }, [dashboardData?.revenueOverview]);
 
   return (
     <DashboardWidgetWrapper id="revenueChart" title="Revenue Chart" skeletonType="chart" isLoading={isLoading} isError={isError} onRetry={refetch} delay={1.2}>

@@ -254,8 +254,31 @@ export class TenantGuard implements CanActivate {
       userRecord = await coalesceInFlight(
         `tenant-membership:${user.id}:${tenantScope}`,
         () =>
-          this.prisma.withTenantContext({ userId: user.id }, async (tx) =>
-            tx.user.findUnique({
+          this.prisma.withTenantContext({ userId: user.id }, async (tx) => {
+            const verifiedUser = request._verifiedDbUser;
+            if (verifiedUser) {
+              const memberships = await tx.tenantUser.findMany({
+                where: { userId: user.id, status: 'ACTIVE' },
+                select: {
+                  tenantId: true,
+                  isOrgOwner: true,
+                  branchId: true,
+                  status: true,
+                  role: { include: { permissions: true } },
+                  tenant: {
+                    select: { id: true, name: true, status: true },
+                  },
+                },
+              });
+              return {
+                id: verifiedUser.id,
+                status: verifiedUser.status || 'ACTIVE',
+                isSuperAdmin: verifiedUser.isSuperAdmin === true,
+                memberships,
+              };
+            }
+
+            return tx.user.findUnique({
               where: { id: user.id },
               select: {
                 id: true,
@@ -283,8 +306,8 @@ export class TenantGuard implements CanActivate {
                   },
                 },
               },
-            }),
-          ),
+            });
+          }),
       );
 
       if (userRecord) {

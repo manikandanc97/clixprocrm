@@ -46,6 +46,8 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
     };
     auditLog: { create: jest.Mock };
     user: { update: jest.Mock; findUnique: jest.Mock };
+    platformConfig: { findUnique: jest.Mock };
+    platformSecurityState: { findUnique: jest.Mock };
   };
   let mockBrandingService: Record<string, unknown>;
   let mockSessions: MockSessionRow[];
@@ -145,15 +147,16 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
           }: {
             where: {
               userId?: string;
-              sessionId?: { not?: string };
+              sessionId?: string | { not?: string };
               revokedAt?: null;
+              lastActiveAt?: { lte?: Date };
             };
           }) => {
             return Promise.resolve(
               mockSessions.filter((s) => {
                 if (where.userId && s.userId !== where.userId) return false;
                 if (
-                  where.sessionId &&
+                  typeof where.sessionId === 'object' &&
                   where.sessionId.not &&
                   s.sessionId === where.sessionId.not
                 )
@@ -214,8 +217,9 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
           }: {
             where: {
               userId?: string;
-              sessionId?: { not?: string };
+              sessionId?: string | { not?: string };
               revokedAt?: null;
+              lastActiveAt?: { lte?: Date };
             };
             data: Partial<MockSessionRow>;
           }) => {
@@ -223,12 +227,23 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
             for (const s of mockSessions) {
               if (where.userId && s.userId !== where.userId) continue;
               if (
-                where.sessionId &&
+                typeof where.sessionId === 'string' &&
+                s.sessionId !== where.sessionId
+              )
+                continue;
+              if (
+                typeof where.sessionId === 'object' &&
                 where.sessionId.not &&
                 s.sessionId === where.sessionId.not
               )
                 continue;
               if (where.revokedAt === null && s.revokedAt !== null) continue;
+              if (
+                where.lastActiveAt?.lte &&
+                s.lastActiveAt &&
+                s.lastActiveAt > where.lastActiveAt.lte
+              )
+                continue;
               Object.assign(s, data);
               count++;
             }
@@ -251,6 +266,12 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
       },
       user: {
         update: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      platformConfig: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      platformSecurityState: {
         findUnique: jest.fn().mockResolvedValue(null),
       },
     };
@@ -623,6 +644,37 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
       expect(allowed).toBe(true);
     });
 
+    it('reuses authoritative auth records only within the same HTTP request', async () => {
+      const token = createValidTestJwt({
+        sub: 'usr-alice',
+        email: 'alice@example.com',
+        session_id: 'supabase-sess-alice-1',
+      });
+      const context = createMockContext(token);
+
+      await supabaseAuthGuard.canActivate(context);
+      const firstCounts = {
+        user: mockPrisma.user.findUnique.mock.calls.length,
+        session: mockPrisma.userSession.findUnique.mock.calls.length,
+        config: mockPrisma.platformConfig.findUnique.mock.calls.length,
+        security: mockPrisma.platformSecurityState.findUnique.mock.calls.length,
+      };
+      await supabaseAuthGuard.canActivate(context);
+
+      expect(mockPrisma.user.findUnique).toHaveBeenCalledTimes(
+        firstCounts.user,
+      );
+      expect(mockPrisma.userSession.findUnique).toHaveBeenCalledTimes(
+        firstCounts.session,
+      );
+      expect(mockPrisma.platformConfig.findUnique).toHaveBeenCalledTimes(
+        firstCounts.config,
+      );
+      expect(mockPrisma.platformSecurityState.findUnique).toHaveBeenCalledTimes(
+        firstCounts.security,
+      );
+    });
+
     it('should REJECT and mark session revoked when IDLE timeout is exceeded (>30 min inactive)', async () => {
       const token = createValidTestJwt({
         sub: 'usr-alice',
@@ -778,6 +830,57 @@ describe('Active Session & Device Security Tests (Phase 1, Phase 2, Phase 3)', (
         UnauthorizedException,
       );
       expect(expiredPersistentSession.revokedAt).not.toBeNull();
+    });
+
+    it('coalesces concurrent last-active writes with a database-side throttle predicate', async () => {
+      const sessionId = 'supabase-sess-concurrent-activity';
+      const token = createValidTestJwt({
+        sub: 'usr-alice',
+        email: 'alice@example.com',
+        session_id: sessionId,
+      });
+      mockSessions.push({
+        id: 'sess-concurrent-activity',
+        userId: 'usr-alice',
+        sessionId,
+        createdAt: new Date(Date.now() - 10 * 60 * 1000),
+        lastActiveAt: new Date(Date.now() - 2 * 60 * 1000),
+        revokedAt: null,
+      });
+      mockPrisma.userSession.updateMany.mockClear();
+
+      await Promise.all([
+        supabaseAuthGuard.canActivate(createMockContext(token)),
+        supabaseAuthGuard.canActivate(createMockContext(token)),
+      ]);
+
+      const activityResults = await Promise.all(
+        mockPrisma.userSession.updateMany.mock.results.map(
+          (result) => result.value as Promise<{ count: number }>,
+        ),
+      );
+      expect(
+        activityResults.reduce((sum, result) => sum + result.count, 0),
+      ).toBe(1);
+      expect(mockPrisma.userSession.updateMany).toHaveBeenCalledTimes(1);
+      const activityCalls = mockPrisma.userSession.updateMany.mock
+        .calls as Array<
+        [
+          {
+            where: {
+              sessionId?: string;
+              revokedAt?: null;
+              lastActiveAt?: { lte?: Date };
+            };
+          },
+        ]
+      >;
+      const activityWhere = activityCalls.find(
+        ([call]) => call.where.sessionId === sessionId,
+      )?.[0].where;
+      expect(activityWhere?.sessionId).toBe(sessionId);
+      expect(activityWhere?.revokedAt).toBeNull();
+      expect(activityWhere?.lastActiveAt?.lte).toBeInstanceOf(Date);
     });
 
     it('should revoke active database session on logout and block subsequent requests', async () => {

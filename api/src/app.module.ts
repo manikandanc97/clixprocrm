@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { join } from 'path';
 import { ActivitiesModule } from './activities/activities.module';
 import { AdminModule } from './admin/admin.module';
 import { AiModule } from './ai/ai.module';
@@ -33,13 +34,17 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ['.env.local', '.env'],
+      // Resolve from the API package, regardless of the shell working directory.
+      envFilePath: [
+        join(__dirname, '..', '.env.local'),
+        join(__dirname, '..', '.env'),
+      ],
     }),
     TenantContextModule, // Global: Request-scoped TenantContextService available everywhere
     EncryptionModule, // Global: EncryptionService available everywhere
     BillingModule, // Global: Billing & Webhook Gateway available everywhere
     SubscriptionEntitlementModule, // Global: Subscription & Entitlement Service available everywhere
-    QueueModule, // Global: BullMQ Queue Infrastructure
+    QueueModule.register(), // Global: BullMQ Queue Infrastructure (conditional in development)
     PrismaModule,
     AuthModule,
     SuperAdminModule,

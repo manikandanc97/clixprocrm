@@ -587,6 +587,11 @@ describe('Phase 7: Backend Query & Performance Optimization Regression', () => {
   describe('Super Admin Services — bounded queries & explicit select projection', () => {
     it('PlatformDashboardService uses bounded queries instead of unbounded all-tenants findMany', async () => {
       const tenantFindMany = jest.fn().mockResolvedValue([]);
+      const invoiceFindMany = jest.fn().mockResolvedValue([]);
+      const invoiceAggregate = jest.fn().mockResolvedValue({
+        _count: { id: 0 },
+        _sum: { totalAmount: 0, paidAmount: 0 },
+      });
       const prisma = {
         $queryRaw: jest
           .fn()
@@ -605,28 +610,25 @@ describe('Phase 7: Backend Query & Performance Optimization Regression', () => {
               totalNotes: 15,
               totalAiConversations: 5,
               lockedUsersCount: 0,
+              tenantsBeforeOneYear: 2,
+              activeTrialsCount: 1,
+              mrr: 9998,
+              paidOrganizationsCount: 2,
+              planDistribution: [{ plan: 'pro', count: 2 }],
+              activePlanDistribution: [{ plan: 'pro', count: 2 }],
             },
           ])
-          .mockResolvedValueOnce([])
-          .mockResolvedValueOnce([])
-          .mockResolvedValueOnce([{ mrr: 9998, count: 2 }])
-          .mockResolvedValueOnce([])
           .mockResolvedValueOnce([])
           .mockResolvedValueOnce([])
           .mockResolvedValueOnce([]),
         tenant: {
           findMany: tenantFindMany,
           count: jest.fn().mockResolvedValue(2),
-          groupBy: jest
-            .fn()
-            .mockResolvedValue([{ plan: 'pro', _count: { _all: 2 } }]),
+          groupBy: jest.fn(),
         },
         platformInvoice: {
-          findMany: jest.fn().mockResolvedValue([]),
-          aggregate: jest.fn().mockResolvedValue({
-            _count: { id: 0 },
-            _sum: { totalAmount: 0, paidAmount: 0 },
-          }),
+          findMany: invoiceFindMany,
+          aggregate: invoiceAggregate,
         },
         auditLog: {
           findMany: jest.fn().mockResolvedValue([]),
@@ -644,6 +646,12 @@ describe('Phase 7: Backend Query & Performance Optimization Regression', () => {
       expect(findManyCalls[0][0].take).toBe(3);
       expect(findManyCalls[1][0].take).toBe(2);
       expect(findManyCalls[2][0].select).toEqual({ createdAt: true });
+      // 3 raw reads + 3 bounded tenant reads + 2 invoice reads. Before the
+      // consolidated overview query this path issued 13 application queries.
+      expect((prisma.$queryRaw as jest.Mock).mock.calls).toHaveLength(3);
+      expect(tenantFindMany).toHaveBeenCalledTimes(3);
+      expect(invoiceFindMany).toHaveBeenCalledTimes(1);
+      expect(invoiceAggregate).toHaveBeenCalledTimes(1);
       expect(res.metrics.totalOrganizations).toBe(5);
       expect(res.billingSnapshot.mrr).toBe(9998);
     });

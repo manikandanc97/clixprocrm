@@ -39,6 +39,7 @@ export class SuperAdminGuard implements CanActivate {
 
     // Direct database check for isSuperAdmin flag (leverage DB-verified user from SupabaseAuthGuard if available)
     let userRecord =
+      request._verifiedDbUser ||
       user.dbUser ||
       (user.isSuperAdmin !== undefined && user.status !== undefined
         ? user

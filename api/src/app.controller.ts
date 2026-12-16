@@ -88,15 +88,17 @@ export class AppController {
     }
 
     // 3. Optional Services (Non-blocking)
-    const redisConfigured = !!(
-      (process.env.UPSTASH_REDIS_REST_URL || process.env.REDIS_URL) &&
-      (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.REDIS_TOKEN)
-    );
+    const redisConfigured =
+      process.env.REDIS_RUNTIME_AVAILABLE === 'true' ||
+      Boolean(
+        process.env.UPSTASH_REDIS_REST_URL &&
+        process.env.UPSTASH_REDIS_REST_TOKEN,
+      );
     checks.redis = {
       status: redisConfigured ? 'UP' : 'DEGRADED',
       message: redisConfigured
-        ? 'Distributed Redis configured'
-        : 'In-memory fallback active (single-instance safe)',
+        ? 'Distributed Redis available'
+        : 'Redis unavailable; background queues are disabled',
     };
 
     const wormConfigured = !!(

@@ -6,6 +6,7 @@ import { SubscriptionEntitlementModule } from '../common/plans/subscription-enti
 import { BaseJobPayload } from './interfaces/job-payloads';
 import { MediaQueueProcessor } from './processors/media-queue.processor';
 import { WebhookQueueProcessor } from './processors/webhook-queue.processor';
+import { EmailQueueProducer } from './producers/email-queue.producer';
 import { MediaQueueProducer } from './producers/media-queue.producer';
 import { WebhookQueueProducer } from './producers/webhook-queue.producer';
 import { QUEUE_NAMES } from './queue.constants';
@@ -38,6 +39,24 @@ jest.mock('bullmq', () => {
 });
 
 describe('QueueModule Infrastructure', () => {
+  const originalRedisUrl = process.env.REDIS_URL;
+  const originalRedisRuntimeAvailable = process.env.REDIS_RUNTIME_AVAILABLE;
+
+  beforeEach(() => {
+    process.env.REDIS_URL = 'redis://127.0.0.1:6379';
+    process.env.REDIS_RUNTIME_AVAILABLE = 'true';
+  });
+
+  afterAll(() => {
+    if (originalRedisUrl === undefined) delete process.env.REDIS_URL;
+    else process.env.REDIS_URL = originalRedisUrl;
+    if (originalRedisRuntimeAvailable === undefined) {
+      delete process.env.REDIS_RUNTIME_AVAILABLE;
+    } else {
+      process.env.REDIS_RUNTIME_AVAILABLE = originalRedisRuntimeAvailable;
+    }
+  });
+
   it('should export all defined QUEUE_NAMES constants', () => {
     expect(QUEUE_NAMES.EMAIL).toBe('crm-email-queue');
     expect(QUEUE_NAMES.IMPORT).toBe('crm-import-queue');
@@ -77,7 +96,7 @@ describe('QueueModule Infrastructure', () => {
             }),
           ],
         }),
-        QueueModule,
+        QueueModule.register(),
       ],
     }).compile();
 
@@ -92,6 +111,7 @@ describe('QueueModule Infrastructure', () => {
   });
 
   it('should support rediss:// TLS connection strings without error', async () => {
+    process.env.REDIS_URL = 'rediss://default:secret@redis.example.com:6380/1';
     const moduleRef: TestingModule = await Test.createTestingModule({
       imports: [
         TenantContextModule,
@@ -107,11 +127,27 @@ describe('QueueModule Infrastructure', () => {
             }),
           ],
         }),
-        QueueModule,
+        QueueModule.register(),
       ],
     }).compile();
 
     expect(moduleRef).toBeDefined();
+    await moduleRef.close();
+  });
+
+  it('should provide explicit unavailable producers without creating workers when Redis is disabled', async () => {
+    delete process.env.REDIS_URL;
+    process.env.REDIS_RUNTIME_AVAILABLE = 'false';
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [QueueModule.register()],
+    }).compile();
+
+    expect(moduleRef.get(EmailQueueProducer).isQueueAvailable()).toBe(false);
+    expect(moduleRef.get(MediaQueueProducer).isQueueAvailable()).toBe(false);
+    expect(moduleRef.get(QueueMetricsService).isAvailable()).toBe(false);
+    expect(() => moduleRef.get(WebhookQueueProcessor)).toThrow();
+    expect(() => moduleRef.get(MediaQueueProcessor)).toThrow();
     await moduleRef.close();
   });
 });

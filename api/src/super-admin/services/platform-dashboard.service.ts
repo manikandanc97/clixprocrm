@@ -18,13 +18,8 @@ export class PlatformDashboardService {
       suspendedTenants,
       expiringTrialTenants,
       recentTenantDates,
-      tenantsBeforeOneYear,
-      activeTrialsCount,
       recentTenants,
       recentAuditLogs,
-      tenantsByPlan,
-      activeTenantsByPlan,
-      mrrData,
       overdueInvoices,
       overdueInvoicesAgg,
     ] = await Promise.all([
@@ -43,6 +38,15 @@ export class PlatformDashboardService {
           totalNotes: number;
           totalAiConversations: number;
           lockedUsersCount: number;
+          tenantsBeforeOneYear: number;
+          activeTrialsCount: number;
+          mrr: number;
+          paidOrganizationsCount: number;
+          planDistribution: Array<{ plan: string | null; count: number }>;
+          activePlanDistribution: Array<{
+            plan: string | null;
+            count: number;
+          }>;
         }>
       >`
         WITH t_stats AS (
@@ -73,7 +77,13 @@ export class PlatformDashboardService {
           (SELECT COUNT(*)::int FROM "Task" WHERE "deletedAt" IS NULL) AS "totalTasks",
           (SELECT COUNT(*)::int FROM "Meeting") AS "totalMeetings",
           (SELECT COUNT(*)::int FROM "Note") AS "totalNotes",
-          (SELECT COUNT(*)::int FROM "AiConversation") AS "totalAiConversations"
+          (SELECT COUNT(*)::int FROM "AiConversation") AS "totalAiConversations",
+          (SELECT COUNT(*)::int FROM "Tenant" WHERE "createdAt" < ${oneYearAgo}) AS "tenantsBeforeOneYear",
+          (SELECT COUNT(*)::int FROM "Tenant" WHERE "trialEnd" > ${now}) AS "activeTrialsCount",
+          (SELECT COALESCE(SUM(CASE WHEN "billingCycle" = 'annual' THEN "recurringAmount" / 12 ELSE "recurringAmount" END), 0)::float FROM "PlatformSubscription" WHERE status IN ('ACTIVE', 'TRIALING')) AS mrr,
+          (SELECT COUNT(*)::int FROM "PlatformSubscription" WHERE status IN ('ACTIVE', 'TRIALING')) AS "paidOrganizationsCount",
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('plan', p.plan, 'count', p.count)), '[]'::jsonb) FROM (SELECT plan, COUNT(*)::int AS count FROM "Tenant" GROUP BY plan) p) AS "planDistribution",
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('plan', p.plan, 'count', p.count)), '[]'::jsonb) FROM (SELECT plan, COUNT(*)::int AS count FROM "Tenant" WHERE status = 'ACTIVE' GROUP BY plan) p) AS "activePlanDistribution"
         FROM t_stats t CROSS JOIN u_stats u
       `,
       this.prisma.tenant.findMany({
@@ -93,12 +103,6 @@ export class PlatformDashboardService {
       this.prisma.tenant.findMany({
         where: { createdAt: { gte: oneYearAgo } },
         select: { createdAt: true },
-      }),
-      this.prisma.tenant.count({
-        where: { createdAt: { lt: oneYearAgo } },
-      }),
-      this.prisma.tenant.count({
-        where: { trialEnd: { gt: now } },
       }),
       this.prisma.$queryRaw<
         Array<{
@@ -147,27 +151,6 @@ export class PlatformDashboardService {
         ORDER BY a."createdAt" DESC
         LIMIT 8
       `,
-      this.prisma.tenant.groupBy({
-        by: ['plan'],
-        _count: { _all: true },
-      }),
-      this.prisma.tenant.groupBy({
-        by: ['plan'],
-        where: { status: 'ACTIVE' },
-        _count: { _all: true },
-      }),
-      this.prisma.$queryRaw<Array<{ mrr: number; count: number }>>`
-        SELECT 
-          COALESCE(SUM(
-            CASE 
-              WHEN "billingCycle" = 'annual' THEN "recurringAmount" / 12 
-              ELSE "recurringAmount" 
-            END
-          ), 0)::float AS mrr,
-          COUNT(*)::int AS count
-        FROM "PlatformSubscription"
-        WHERE status IN ('ACTIVE', 'TRIALING')
-      `,
       this.prisma.platformInvoice.findMany({
         where: {
           status: { notIn: ['PAID', 'CANCELLED', 'VOID'] },
@@ -202,6 +185,12 @@ export class PlatformDashboardService {
       totalNotes: 0,
       totalAiConversations: 0,
       lockedUsersCount: 0,
+      tenantsBeforeOneYear: 0,
+      activeTrialsCount: 0,
+      mrr: 0,
+      paidOrganizationsCount: 0,
+      planDistribution: [],
+      activePlanDistribution: [],
     };
     const totalOrganizations = Number(counts.totalOrganizations || 0);
     const activeOrganizations = Number(counts.activeOrganizations || 0);
@@ -216,6 +205,18 @@ export class PlatformDashboardService {
     const totalNotes = Number(counts.totalNotes || 0);
     const totalAiConversations = Number(counts.totalAiConversations || 0);
     const lockedUsersCount = Number(counts.lockedUsersCount || 0);
+    const tenantsBeforeOneYear = Number(counts.tenantsBeforeOneYear || 0);
+    const activeTrialsCount = Number(counts.activeTrialsCount || 0);
+    const tenantsByPlan = (counts.planDistribution || []).map((item) => ({
+      plan: item.plan,
+      _count: { _all: Number(item.count || 0) },
+    }));
+    const activeTenantsByPlan = (counts.activePlanDistribution || []).map(
+      (item) => ({
+        plan: item.plan,
+        _count: { _all: Number(item.count || 0) },
+      }),
+    );
 
     // 1. Calculate MRR & ARR
     const planPrices: Record<string, number> = {
@@ -225,8 +226,8 @@ export class PlatformDashboardService {
       enterprise: 14999,
     };
 
-    let calculatedMRR = mrrData[0]?.mrr || 0;
-    const paidOrganizationsCount = mrrData[0]?.count || 0;
+    let calculatedMRR = Number(counts.mrr || 0);
+    const paidOrganizationsCount = Number(counts.paidOrganizationsCount || 0);
 
     if (calculatedMRR === 0) {
       // Fallback estimate based on active tenant plan tiers

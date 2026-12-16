@@ -74,6 +74,14 @@ export {
 @Injectable()
 export class SupabaseAuthGuard implements CanActivate {
   private readonly logger = new Logger(SupabaseAuthGuard.name);
+  /**
+   * Nest can invoke the same guard more than once when controller- and
+   * handler-level metadata overlap. Reusing the completed verification for
+   * the exact Fastify request avoids repeating the authoritative User,
+   * UserSession, PlatformConfig, and PlatformSecurityState reads. A WeakSet
+   * cannot be populated by request input and is released with the request.
+   */
+  private readonly verifiedRequests = new WeakSet<object>();
   public emailServiceInstance: EmailService;
 
   constructor(
@@ -92,6 +100,14 @@ export class SupabaseAuthGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest<GuardHttpRequest>();
+    if (
+      this.verifiedRequests.has(request) &&
+      request.user?.id &&
+      request.sessionId &&
+      !revokedSessionsCache.get(request.sessionId)
+    ) {
+      return true;
+    }
     const token = extractBearerOrCookieToken(request);
     if (!token) {
       throw new UnauthorizedException('Authentication token is missing');
@@ -111,6 +127,7 @@ export class SupabaseAuthGuard implements CanActivate {
       now,
     });
     if (cacheResult.authenticated) {
+      this.verifiedRequests.add(request);
       return true;
     }
 
@@ -182,6 +199,7 @@ export class SupabaseAuthGuard implements CanActivate {
 
     request.user = user;
     request.sessionId = sessionId;
+    this.verifiedRequests.add(request);
     return true;
   }
 
