@@ -49,7 +49,7 @@ function loadEnvironment(): void {
 async function checkRedisAtStartup(
   logger: Logger,
 ): Promise<RedisStartupStatus> {
-  const redisUrl = process.env.REDIS_URL;
+  const redisUrl = process.env.REDIS_URL?.trim();
   const isProduction = process.env.NODE_ENV === 'production';
 
   if (!redisUrl) {
@@ -61,6 +61,7 @@ async function checkRedisAtStartup(
   }
 
   const parsedUrl = new URL(redisUrl);
+  const isTls = parsedUrl.protocol === 'rediss:';
   if (!['redis:', 'rediss:'].includes(parsedUrl.protocol)) {
     throw new Error(
       '[FATAL] REDIS_URL must use the redis:// or rediss:// protocol.',
@@ -81,33 +82,68 @@ async function checkRedisAtStartup(
     return 'unavailable';
   }
 
-  const client = new Redis(redisUrl, {
-    lazyConnect: true,
-    enableOfflineQueue: false,
-    maxRetriesPerRequest: 0,
-    connectTimeout: 1500,
-    retryStrategy: () => null,
-  });
-  // The readiness result is reported once below; consuming this event prevents
-  // ioredis from emitting unhandled, repeated connection stack traces.
-  client.on('error', () => undefined);
+  const redactedTarget = `${parsedUrl.protocol}//${parsedUrl.hostname}:${parsedUrl.port || '6379'}`;
+  const maxAttempts = isProduction ? 3 : 1;
+  const connectTimeout = isProduction ? 10000 : 1500;
+  let lastFailureReason = 'Unknown Redis connection error';
 
-  try {
-    await client.connect();
-    await client.ping();
-    await client.quit();
-    process.env.REDIS_RUNTIME_AVAILABLE = 'true';
-    return 'connected';
-  } catch (error: unknown) {
-    client.disconnect(false);
-    process.env.REDIS_RUNTIME_AVAILABLE = 'false';
-    if (isProduction) {
-      throw new Error(
-        `[FATAL] Production Redis readiness check failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let lastClientError: Error | undefined;
+    const client = new Redis(redisUrl, {
+      lazyConnect: true,
+      enableOfflineQueue: false,
+      enableReadyCheck: false,
+      maxRetriesPerRequest: 0,
+      connectTimeout,
+      tls: isTls
+        ? {
+            rejectUnauthorized:
+              process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
+          }
+        : undefined,
+      retryStrategy: () => null,
+    });
+    // Capture the underlying connection error so ioredis's generic
+    // "Connection is closed." doesn't hide the real cause (e.g. ENOTFOUND,
+    // ETIMEDOUT, WRONGPASS, TLS handshake errors), while still preventing
+    // unhandled error event crashes.
+    client.on('error', (err: Error) => {
+      lastClientError = err;
+    });
+
+    try {
+      await client.connect();
+      await client.ping();
+      await client.quit();
+      process.env.REDIS_RUNTIME_AVAILABLE = 'true';
+      return 'connected';
+    } catch (error: unknown) {
+      client.disconnect(false);
+      const primaryError = lastClientError ?? error;
+      const errObj = primaryError as { code?: string; message?: string };
+      const code = errObj?.code ? `[${errObj.code}] ` : '';
+      const message =
+        primaryError instanceof Error
+          ? primaryError.message
+          : String(primaryError);
+      lastFailureReason = `${code}${message}`;
+
+      if (attempt < maxAttempts) {
+        logger.warn(
+          `[QUEUE] Redis readiness attempt ${attempt}/${maxAttempts} failed for ${redactedTarget}: ${lastFailureReason}. Retrying...`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+      }
     }
-    return 'unavailable';
   }
+
+  process.env.REDIS_RUNTIME_AVAILABLE = 'false';
+  if (isProduction) {
+    throw new Error(
+      `[FATAL] Production Redis readiness check failed (${redactedTarget}): ${lastFailureReason}`,
+    );
+  }
+  return 'unavailable';
 }
 
 async function bootstrap() {
